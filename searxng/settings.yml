@@ -1,0 +1,34 @@
+# SearXNG settings for Automata: private web search on this PC only.
+# Start it with `docker compose up -d` in this folder, then set
+# Settings → Tools & context → Search server to http://127.0.0.1:8888
+use_default_settings: true
+
+server:
+  # Replaced by SEARXNG_SECRET from docker-compose.yml.
+  secret_key: "set-by-docker-compose"
+  limiter: false        # only Automata on this PC talks to it
+  image_proxy: false
+
+search:
+  safe_search: 0
+  default_lang: "en"   # change to your language code, or "all"
+  formats:
+    - html
+    - json              # Automata reads results as JSON
+
+ui:
+  static_use_hash: true
+
+# This SearXNG version turns on only a couple of web engines, and those often refuse
+# automated searches. Brave, Bing and Yahoo answer reliably; several together keep
+# results coming when one refuses. Google and Qwant block it, so they stay off.
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+    weight: 0.5        # sometimes off-topic; ranked below the others
+  - name: yahoo
+    disabled: false
+  - name: google cse
+    disabled: true

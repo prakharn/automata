@@ -1,0 +1,8 @@
+.manager-item{border-top:1px solid var(--rule);padding:12px 0;overflow-wrap:anywhere}
+.manager-item small{display:block;color:var(--muted);line-height:1.55}
+.manager-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.manager-actions .input{width:auto;flex:1;min-width:125px}
+.settings-nav{overflow-y:auto}
+.without-library #open-library,.without-hold :is([data-hold],#hold-tray,#hold-selection,#pin-rail),
+.memory-entry[hidden],.manager-item[hidden]{display:none!important}
+.memory-entry .row{flex-wrap:wrap}

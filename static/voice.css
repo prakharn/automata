@@ -1,0 +1,13 @@
+#voice-strip{position:fixed;z-index:500;top:74px;left:50%;transform:translateX(-50%);background:var(--surface);color:var(--ink);border:1px solid var(--ink);box-shadow:4px 4px 0 var(--rule);padding:12px 16px;max-width:calc(100vw - 24px);width:max-content;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+#voice-strip .voice-meter{display:flex;gap:3px;align-items:center;height:32px}
+#voice-strip i{width:3px;height:var(--bar);background:var(--ember-ink);transform:scaleY(var(--level,.15));transition:transform 75ms linear}
+#voice-strip strong{font-size:15px}
+#voice-strip small{display:block;font:11px monospace;color:var(--muted);max-width:26ch;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#voice-strip button{font-size:13px;padding:6px 9px;border:1px solid var(--rule)}
+#voice-strip button:hover{border-color:var(--ink)}
+#voice-strip [data-voice=end]{background:var(--ink);color:var(--paper)}
+#voice-strip [hidden]{display:none}
+#voice-settings{display:grid;gap:14px}
+#voice-settings .field{margin:0}
+#voice-settings input[type=range]{width:100%;accent-color:var(--ink)}
+@media(max-width:660px){#voice-strip{top:58px;gap:6px;padding:8px}#voice-strip small{max-width:16ch}}

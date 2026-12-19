@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Shows a diagram or runs an interactive snippet from a reply. The chat loads this page in an
+     iframe sandboxed to scripts only: it has no access to the app, its storage or the network. -->
+<style>
+:root{--paper:#e4e1d5;--surface:#e0ddd1;--ink:#302f2a;--muted:#5f5d55;--faint:#77756c;--rule:#c9c6ba;
+  --accent:#5b4a99;--accent-2:#8c3f26;--accent-3:#2f5d78;--good:#4d5a12;--font:"Space Grotesk","Segoe UI",system-ui,sans-serif;
+  --mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace}
+*{box-sizing:border-box}
+html{color-scheme:light dark}
+body{margin:0;padding:14px;background:var(--surface);color:var(--ink);font:14px/1.5 var(--font);overflow-x:auto}
+body.svg{display:flex;justify-content:center}
+body.svg>svg{display:block;max-width:100%;height:auto}
+svg{color:var(--ink);font-family:var(--font)}
+canvas,img,video{max-width:100%}
+h1,h2,h3,h4{margin:.2em 0 .5em;line-height:1.2}
+p{margin:.4em 0}
+code,pre,kbd{font-family:var(--mono);font-size:.92em}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--paper);border:1px solid var(--rule);border-radius:7px;padding:5px 12px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+input[type=text],input[type=number],select,textarea{background:var(--paper);border:1px solid var(--rule);border-radius:6px;padding:4px 8px}
+input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
+label{display:inline-flex;gap:8px;align-items:center}
+table{border-collapse:collapse}
+th,td{border:1px solid var(--rule);padding:4px 8px;text-align:left}
+.automata-error{margin-top:12px;padding:8px 10px;border:1px solid var(--accent-2);border-radius:6px;color:var(--accent-2);font:12px/1.45 var(--mono);white-space:pre-wrap}
+</style>
+<script>
+"use strict";
+(function () {
+  let shown = false;
+  const root = document.documentElement;
+  function theme(t) {
+    if (!t) return;
+    for (const [k, v] of Object.entries(t)) if (/^[a-z0-9-]+$/.test(k) && typeof v === 'string') root.style.setProperty('--' + k, v);
+    root.style.colorScheme = t.scheme === 'dark' ? 'dark' : 'light';
+  }
+  function size() {
+    const h = Math.ceil(Math.max(document.body.scrollHeight, document.body.getBoundingClientRect().height));
+    parent.postMessage({type: 'size', height: h}, '*');
+  }
+  function fail(message) {
+    let box = document.querySelector('.automata-error');
+    if (!box) { box = document.createElement('div'); box.className = 'automata-error'; document.body.append(box); }
+    box.textContent = (box.textContent ? box.textContent + '\n' : '') + message;
+    size();
+  }
+  addEventListener('error', e => fail(e.message || 'This snippet hit an error.'));
+  addEventListener('unhandledrejection', e => fail(String(e.reason?.message || e.reason || 'This snippet hit an error.')));
+  function svg(code) {
+    // XML parsing needs an explicit SVG namespace even for standalone snippets.
+    code = code.replace(/<svg\b(?![^>]*\sxmlns\s*=)/, '<svg xmlns="http://www.w3.org/2000/svg"');
+    document.body.className = 'svg';
+    const doc = new DOMParser().parseFromString(code, 'image/svg+xml');
+    const pic = doc.documentElement;
+    if (pic.nodeName !== 'svg' || doc.querySelector('parsererror')) return fail('This picture could not be drawn: the SVG is not valid.');
+    for (const s of pic.querySelectorAll('script, foreignObject')) s.remove();
+    const w = parseFloat(pic.getAttribute('width')), h = parseFloat(pic.getAttribute('height'));
+    if (!pic.getAttribute('viewBox') && w > 0 && h > 0) pic.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    if (pic.getAttribute('viewBox')) {
+      const vb = pic.getAttribute('viewBox').split(/[\s,]+/).map(Number);
+      if (!(w > 0)) pic.setAttribute('width', vb[2]);
+      pic.removeAttribute('height');
+    }
+    document.body.append(document.importNode(pic, true));
+  }
+  function html(code) {
+    const doc = new DOMParser().parseFromString(code, 'text/html');
+    for (const node of [...doc.head.childNodes]) document.head.append(document.importNode(node, true));
+    for (const node of [...doc.body.childNodes]) document.body.append(document.importNode(node, true));
+    // Scripts added by the parser do not run; replace each in order with a live copy.
+    for (const old of [...document.querySelectorAll('script')]) {
+      if (old.dataset.automata) continue;
+      const run = document.createElement('script');
+      for (const a of old.attributes) run.setAttribute(a.name, a.value);
+      run.textContent = old.textContent;
+      old.replaceWith(run);
+    }
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    dispatchEvent(new Event('load'));
+  }
+  addEventListener('message', e => {
+    if (e.source !== parent || !e.data) return;
+    const d = e.data;
+    theme(d.theme);
+    if (d.type !== 'show' || shown) return;
+    shown = true;
+    try { (d.kind === 'svg' ? svg : html)(String(d.code || '')); }
+    catch (err) { fail(err.message || String(err)); }
+    new ResizeObserver(size).observe(document.body);
+    size();
+    setTimeout(size, 300);
+  });
+  document.currentScript.dataset.automata = '1';
+  parent.postMessage({type: 'ready'}, '*');
+})();
+</script>
+</head>
+<body></body>
+</html>

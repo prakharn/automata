@@ -1,0 +1,16 @@
+# Private web search for Automata. Reachable from this PC only (127.0.0.1).
+#   docker compose up -d        start it (it restarts with the PC)
+#   docker compose down         stop it
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: automata-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+      # Any long random string. Set your own: SEARXNG_SECRET=$(openssl rand -hex 32) docker compose up -d
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-automata-local-searxng-change-me}

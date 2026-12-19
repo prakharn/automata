@@ -1,0 +1,16 @@
+#modelmgr{display:grid;gap:15px;overflow-wrap:anywhere}
+#modelmgr .mm-info,#modelmgr details,#mm-job:not(:empty){border:1px solid var(--rule);padding:12px;background:var(--surface)}
+#modelmgr p{margin:5px 0}
+#modelmgr small,#modelmgr code{display:block;color:var(--muted);font-size:13px;line-height:1.5}
+#modelmgr .mm-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#modelmgr .mm-line>input{flex:1;min-width:130px}
+#modelmgr .mm-line>select{width:auto;max-width:100%}
+#modelmgr .mm-engine{flex:1 1 120px;display:grid;gap:4px;text-align:left;border:1px solid var(--rule);padding:10px;color:var(--ink);background:var(--surface)}
+#modelmgr .mm-engine[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:-2px}
+#modelmgr a{color:var(--ember-ink);text-decoration:underline}
+#modelmgr summary{cursor:pointer}
+#modelmgr article{padding:12px 0;border-bottom:1px solid var(--rule)}
+#modelmgr article strong{flex:1;min-width:160px}
+#modelmgr article small{margin:4px 0 7px}
+#modelmgr progress{width:100%;accent-color:var(--ink)}
+#modelmgr code{white-space:pre-wrap;user-select:all;margin:8px 0}

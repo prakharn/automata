@@ -1,0 +1,6 @@
+# Claude routes and Learn flashcards and speech recognition.
+anthropic==2.21.0
+fsrs==6.3.4
+vosk==0.3.45
+playwright==1.66.0
+piper-tts==1.9.2

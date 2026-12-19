@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#e4e1d5">
+<meta name="description" content="Automata: a chat workspace with summaries, timelines, notepads and a knowledge graph.">
+<title>Automata</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
+<script src="/markdown-it.min.js" defer></script>
+<script src="/highlight.min.js" defer></script>
+
+<link rel="stylesheet" href="/automata.css">
+<script src="/core.js" defer></script>
+<script src="/automata.js" defer></script>
+<script src="/workspace.js" defer></script>
+<link rel="stylesheet" href="/learn.css">
+<script src="/learn.js" defer></script>
+<link rel="stylesheet" href="/code.css">
+<link rel="stylesheet" href="/mobile.css">
+<script src="/stats.js" defer></script>
+<script src="/code.js" defer></script>
+<link rel="stylesheet" href="/library.css">
+<script src="/hold-store.js" defer></script>
+<script src="/markdown.js" defer></script>
+<link rel="stylesheet" href="/lab.css">
+<script src="/lab.js" defer></script>
+<script src="/app.js" defer></script>
+<script src="/voice.js" defer></script>
+<link rel="stylesheet" href="/voice.css">
+<script src="/models.js" defer></script>
+<link rel="stylesheet" href="/models.css">
+<script src="/managers.js" defer></script>
+<link rel="stylesheet" href="/managers.css">
+<script src="/hold.js" defer></script>
+<script src="/library.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="frame">
+    <button class="round chatmenu" data-act="home" aria-label="Home" title="Home" id="choose"></button>
+    <span class="top-title" id="toptitle" aria-hidden="true"></span>
+    <nav class="primary" aria-label="Workspace">
+      <button data-act="home" id="home">Chats</button>
+      <button data-act="code" id="codebtn" hidden>Code</button>
+      <button data-act="researchlab" id="labbtn" hidden>Research Lab</button>
+      <button data-act="learn" id="learnbtn">Learn</button>
+    </nav>
+    <div class="top-tools">
+      <button class="small-btn" id="open-library" hidden>Library</button>
+      <button class="small-btn" data-hold="toggle" title="Hold Tray (Alt+Shift+H)">Hold</button>
+      <button class="small-btn" data-act="routes" id="routebtn" aria-label="Model routes">Model routes</button>
+      <button class="small-btn iconbtn" data-act="settings" id="settingsbtn" aria-label="Settings" title="Settings"></button>
+    </div>
+  </div>
+  <section class="companion" id="companion" aria-label="Clanker activity" data-phase="idle">
+    <button type="button" class="companion-core" title="Expand core" aria-label="Exploded view of the chat core" aria-pressed="false">
+      <canvas id="chat-core" aria-hidden="true"></canvas>
+    </button>
+    <div class="companion-signal">
+      <span id="core-phase" role="status" aria-live="polite">Ready</span>
+      <svg viewBox="0 0 96 24" aria-hidden="true"><path id="core-wave"/></svg>
+    </div>
+  </section>
+</header>
+<aside id="hold-tray" hidden aria-label="Hold Tray"></aside>
+<nav id="pin-rail" aria-label="Pinned messages"></nav>
+<button hidden id="hold-selection" data-hold="save-selection">Hold +</button>
+<div id="banner"></div>
+<div class="frame shell">
+  <aside class="sidebar" aria-label="Chats">
+    <div class="side-top">
+      <label class="search"><span id="searchicon"></span><span class="sr-only">Search chats</span><input id="search" type="search" placeholder="Search chats" autocomplete="off"></label>
+      <button class="small-btn newchat" data-act="new" id="newchat" aria-label="New chat" title="New chat (Ctrl+Shift+O)"></button>
+    </div>
+    <div class="spread listhead"><span class="micro">Conversations <span id="chatcount">00</span></span>
+      <span class="listtools"><button class="round" data-act="newgroup" id="newgroupbtn" title="New group" aria-label="New group"></button><button class="round" data-act="selectmode" id="selectbtn" title="Select chats" aria-label="Select chats"></button></span></div>
+    <nav class="chatlist" id="chats" aria-label="Select a conversation"></nav>
+    <div id="selbar"></div>
+    <div class="sidebar-foot"><div class="row" id="storage"></div><p id="storageinfo"></p></div>
+  </aside>
+  <main id="workspace"><div class="boot" role="status">Automata</div></main>
+</div>
+<dialog id="dialog" aria-labelledby="modal-title"></dialog>
+<div id="popover" class="popover" role="menu" popover="manual"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div class="sr-only" id="announce" aria-live="polite" aria-atomic="true"></div>
+<noscript><p style="padding:20px">Automata needs JavaScript.</p></noscript>
+</body>
+</html>
