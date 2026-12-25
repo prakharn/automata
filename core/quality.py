@@ -332,6 +332,10 @@ def revise(gen, system, history, options, mode, question=""):
     sourcing = source_issues(original, gen.activity, history)
     review = mode == "thorough" or (mode == "auto" and providers.trusted_local(gen.profile)
                                     and (issues or code or formatting or math or sourcing))
+    certificate = getattr(gen, "certificate", None)
+    if certificate and not formatting and not sourcing:
+        # Code already confirmed this answer. The model's opinion of it could only make it worse.
+        review = False
     warning = "Possible syntax issue. " + " · ".join(issues[:3]) if issues else ""
     if math:
         warning = (warning + " Arithmetic check: " + " ".join(math)).strip()
@@ -395,6 +399,7 @@ def revise(gen, system, history, options, mode, question=""):
 
     if (not candidate or candidate.startswith("KEEP") or workspace.CALL.search(candidate)
             or languages(original) - languages(candidate) or links(candidate) - links(original) - opened
+            or (certificate and not certificate.certified(candidate))
             or format_issues(question, candidate) or inspect(candidate)[0]
             or source_issues(candidate, gen.activity, history)
             or (gen.config["guard"] != "locked" and arithmetic.discrepancies(candidate))):

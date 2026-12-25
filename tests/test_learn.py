@@ -2,7 +2,9 @@
 import base64
 import importlib.util
 import io
+import shutil
 import struct
+import subprocess
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -310,6 +312,14 @@ class LearnTests(unittest.TestCase):
         self.assertIn("Lab sheets", learn.KINDS)
         self.assertEqual(learn._fallback_kind("Week03_Deck.pptx", "Topic overview"), "Slides")
         self.assertEqual(learn._fallback_kind("lab04_circuits.pdf", "Experiment 4 procedure"), "Lab sheets")
+        for name, kind in {"General/Solutions_Quiz-1/Quiz I Solutions.pdf": "PYQ", "Mid-Sem/Solution_sheet_Mid-Sem.pdf": "PYQ",
+                           "Tut_test-4 Solutions.pdf": "PYQ", "NOTICE/TUTORIAL/TUT_06_15th_Sept_U.pdf": "Tutorial",
+                           "NOTICE/LAB DOCUMENTS/DD_Expt-6-Doc.pdf": "Lab sheets", "NOTICE/Quiz Schedule/QUIZ SCHEDULE.pdf": "Handout",
+                           "L1/LECTURE SLIDES/Lect_02_06082026_U.pdf": "Slides", "cs_f214_FinalHandout.pdf": "Handout",
+                           "Logic/Lecture-3/Logic_6_Aug.pptx": "Slides", "Lectures/labs/lab1/1.c": "Lab sheets",
+                           "Lectures/L1/L1.md": "Notes", "Notes_Quotient_topology.pdf": "Notes"}.items():
+            with self.subTest(name):
+                self.assertEqual(learn._fallback_kind(name, "Dates of the quiz" if kind == "Slides" else ""), kind)
         cid = self.course["id"]
         # Add both categories directly via catalog and confirm persistence
         r1 = self.catalog.change(cid, dict(action="add", revision=0, kind="Slides", name="week1.pptx", text="Slide 1"))
@@ -379,6 +389,56 @@ class LearnTests(unittest.TestCase):
         self.assertIn("Algorithms & Trees", text)
         self.assertIn("Time complexity\nBig-O notation", text)
         self.assertNotIn("Click to edit Master", text)
+
+
+class ArchiveTests(unittest.TestCase):
+    FILES = {"lab1/1.c": "int main(){}", ".vscode/c_cpp_properties.json": "{}", "lab3/.vscode/x.json": "{}", ".git/HEAD": "x",
+             "__MACOSX/a.txt": "x", "lab1/._1.c": "x", "node_modules/a.js": "x", "notes..final.txt": "kept"}
+
+    def archive(self):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            for name, body in self.FILES.items():
+                z.writestr(name, body)
+        return out.getvalue()
+
+    def test_hidden_and_tool_files_are_dropped(self):
+        entries, skipped = learn.unpack_zip(self.archive())
+        self.assertEqual([n for n, _ in entries], ["lab1/1.c", "notes..final.txt"])
+        self.assertEqual(skipped, [])
+
+    @unittest.skipUnless(shutil.which("bsdtar"), "bsdtar isn't installed")
+    def test_other_archives(self):
+        seven = subprocess.run(["bsdtar", "--format", "7zip", "-cf", "-", "@-"], input=self.archive(), capture_output=True, check=True).stdout
+        self.assertEqual(learn.unpack_archive("x.7z", seven)[0][0], ("lab1/1.c", b"int main(){}"))
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            learn.unpack_archive("x.rar", b"not an archive")
+        with patch.object(learn, "ZIP_MAX_BYTES", 50), self.assertRaisesRegex(ValueError, "too large"):
+            learn.unpack_archive("x.7z", seven)
+        with patch.object(learn.shutil, "which", return_value=None), self.assertRaisesRegex(ValueError, "Install bsdtar"):
+            learn.unpack_archive("x.rar", b"")
+
+    def test_scan_with_typed_marks_is_recognized(self):
+        listing = ("page num type width height color comp bpc enc interp object ID x-ppi y-ppi size ratio\n---\n"
+                   "1 0 image 2184 3064 rgb 3 8 jpeg no 7 0 264 264 740K 3.8%\n"  # fills the page
+                   "2 1 image 300 300 rgb 3 8 jpeg no 8 0 264 264 40K 3.8%\n"  # a logo
+                   "3 2 image 2184 3064 rgb 3 8 jpeg no 9 0 264 264 740K 3.8%\n")
+        text = "[1 M]     [2 M]    [2 M]\fA short title page\f" + "Plenty of real text. " * 20 + "\f"
+        answers = dict(pdftotext=text, pdfinfo="".join(f"Page    {n} size: 595 x 842 pts (A4)\n" for n in (1, 2, 3)),
+                       pdfimages=listing, pdftoppm="picture")
+        with patch.object(learn, "run", side_effect=lambda command, *a: answers[command[0]].encode()), \
+                patch.object(learn, "ocr", return_value="Define the product topology. [1 M]") as ocr:
+            body, scanned = learn.extract("quiz.pdf", b"x", auto=True)
+        ocr.assert_called_once()
+        self.assertTrue(scanned)
+        self.assertIn("[p. 1]\nDefine the product topology.", body)
+        self.assertIn("[p. 2]\nA short title page", body)
+
+    def test_code_is_sorted_by_folder_and_never_a_handout(self):
+        names = ["final/1.c", "final/2.c", "final/3.c", "lab1/1.c", "handout.pdf", "book.c"]
+        kinds = ["Handout", "PYQ", "Handout", "Handout", "Handout", "Textbook"]
+        self.assertEqual(learn.code_kinds([dict(name=n) for n in names], kinds),
+                         ["PYQ", "PYQ", "PYQ", "Lab sheets", "Handout", "Textbook"])
 
 
 class AssessmentPlanTests(unittest.TestCase):
@@ -496,7 +556,9 @@ class AssessmentPlanTests(unittest.TestCase):
                                                   dict(assessment="Finals", weight="", coverage="")],
                                      estimates=[])
         self.catalog.generate(course, {"kind": "openai"}, None, "", "", "No quiz")
-        next(t for t in learn.threading.enumerate() if t.name == "learn-" + cid).join(5)
+        # The job may already be over: join its thread only if it's still there.
+        for thread in [t for t in learn.threading.enumerate() if t.name == "learn-" + cid]:
+            thread.join(5)
         saved = self.catalog.get(cid)
         self.assertFalse(saved["job"])
         self.assertEqual([a["name"] for a in saved["assessments"]], ["Midsem", "Finals"])

@@ -209,6 +209,21 @@ class Checks(unittest.TestCase):
         self.reply("OK", cid=msg["chat_id"], question="Thank you.")
         self.assertIn("Reverify", self.calls[0][1][-2]["content"])
 
+    @unittest.skipUnless(workspace.sandbox.available(), "needs bubblewrap")
+    def test_a_certified_answer_is_not_reviewed_away(self):
+        import json
+        self.store.set_setting("workspace", workspace.validate(dict(guard="auto")))
+        program = "def certificate():\n    r = 12*11*10*9//24\n    assert r == 495\n    return r\nprint(certificate())"
+        run = "@tool " + json.dumps({"tool": "python", "arg": program})
+        question = "How many ways can we choose 4 out of 12 items?"
+        # Two calls only: thorough mode would otherwise ask for a review and take its answer.
+        msg = self.reply(run, "There are 495 ways.", mode="thorough", question=question)
+        self.assertEqual(msg["content"], "There are 495 ways.")
+        self.assertIn("Certificate passed.", msg["context_note"])
+        # An answer that doesn't state the certified result is still reviewed.
+        msg = self.reply(run, "There are 496 ways.", "There are 495 ways.", mode="thorough", question=question)
+        self.assertEqual(msg["content"], "There are 495 ways.")
+
     def test_calculator_in_tool_loop(self):
         self.store.set_setting("workspace", workspace.validate(dict(guard="auto")))
         msg = self.reply('@tool {"tool":"calculate","arg":"comb(12, 4)"}', "495", "KEEP",

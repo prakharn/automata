@@ -7,16 +7,16 @@ const Learn = (() => {
   const kinds=['Handout','PYQ','Tutorial','Lab sheets','Slides','Notes','Textbook','Reference book'];
   const uploadKinds=[AUTO,...kinds];
   const kindLabels={[AUTO]:'Auto · AI categorizes'};
-  // Mirrors core/learn.py: books and zips may be up to 160 MB.
+  // Mirrors core/learn.py: books and archives may be up to 160 MB.
   const books=['Textbook','Reference book'];
-  const maxMB=(kind,name='')=>kind===AUTO||/\.zip$/i.test(name)||books.includes(kind)?160:32;
+  const maxMB=(kind,name='')=>kind===AUTO||/\.(zip|rar|7z)$/i.test(name)||books.includes(kind)?160:32;
   const dropText={
-    Auto:['Dump files or a .zip — AI categorizes each one','PDF, DOCX, PPT/PPTX, images, text, or .zip · up to 160 MB'],
-    PYQ:['Add past papers','PDF, DOCX, PPT/PPTX, images, text, or .zip · 32 MB each'],
-    'Lab sheets':['Add lab sheets','PDF, DOCX, PPT/PPTX, images, text, or .zip · 32 MB each'],
-    Slides:['Add lecture slides','PPT, PPTX, PDF, images, text, or .zip · 32 MB each'],
-    Textbook:['Add a textbook','PDF, DOCX, text, or .zip · up to 160 MB · its chapters shape the concept map'],
-    'Reference book':['Add a reference book','PDF, DOCX, text, or .zip · up to 160 MB · searched for lessons and checks, never drives the map'],
+    Auto:['Dump files or a .zip — AI categorizes each one','PDF, DOCX, PPT/PPTX, images, text, or .zip/.rar/.7z · up to 160 MB'],
+    PYQ:['Add past papers','PDF, DOCX, PPT/PPTX, images, text, or .zip/.rar/.7z · 32 MB each'],
+    'Lab sheets':['Add lab sheets','PDF, DOCX, PPT/PPTX, images, text, or .zip/.rar/.7z · 32 MB each'],
+    Slides:['Add lecture slides','PPT, PPTX, PDF, images, text, or .zip/.rar/.7z · 32 MB each'],
+    Textbook:['Add a textbook','PDF, DOCX, text, or .zip/.rar/.7z · up to 160 MB · its chapters shape the concept map'],
+    'Reference book':['Add a reference book','PDF, DOCX, text, or .zip/.rar/.7z · up to 160 MB · searched for lessons and checks, never drives the map'],
   };
   const tabs=[['map','Concept map'],['cards','Flashcards'],['stats','Stat wheel'],['materials','Materials']];
   const outcomes={solved:'Solved',missed:'Missed',stuck:'Need help',easy:'Too easy'};
@@ -29,6 +29,78 @@ const Learn = (() => {
   const sheetHead=(name,title)=>`<div class="sheet-head"><strong>${esc(title)}</strong><button type="button" class="round" data-study="sheet" data-value="${name}" aria-label="Close">${icon('close')}</button></div>`;
   const sheetScrim=name=>sheetOpen(name)?`<button type="button" class="sheet-scrim" data-study="sheet" data-value="${name}" aria-label="Close"></button>`:'';
   const inputs=new Map();
+  // Import from linked sources (LMS, Classroom, Drive). `lms` is the open picker.
+  let lms=null;
+  const canImport=()=>S.state.on_pc && !S.away;
+  const fileSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+  const lmsStates={updated:'Updated',added:'Added',passed:'Left out before',removed:'Removed from this course',here:'Same name already here',notice:'Looks like a notice or mark list',unreadable:'Can’t be read',skipped:'Couldn’t be read'};
+  const lmsPost=data=>POST(apiPath(course.id)+'/lms',data);
+  function lmsPanel(){
+    if(!canImport())return '';
+    const links=course.links||[], off=course.job.busy||busy?'disabled':'';
+    const act=(a,text,cls='')=>`<button type="button" class="btn ${cls}" data-study="${a}" ${off}>${esc(text)}</button>`;
+    let body;
+    if(lms?.files){
+      const sections=Map.groupBy(lms.files,f=>f.section||'Files');
+      body=`${info(lms.pick.name)}<div class="study-row">${act('lms-all','Select all')}${act('lms-none','Select none')}</div>
+        <div class="lms-files">${[...sections].map(([name,files])=>`<h3>${esc(name)}</h3>${files.map(f=>`<label>
+          <input type="checkbox" data-lms-file="${esc(f.id)}" ${lms.picked.has(f.id)?'checked':''} ${f.state==='unreadable'?'disabled':''}>
+          <span>${esc(f.name)}<small>${fileSize(f.size)}${f.item&&!f.name.startsWith(f.item)?' · '+esc(f.item):''}${lmsStates[f.state]?' · '+lmsStates[f.state]:''}${f.error?' · '+esc(f.error):''}</small></span></label>`).join('')}`).join('')||info('This course has no files.')}</div>
+        ${info(profileById(draft().profile)?'Files are sorted into categories with '+routeLabel(profileById(draft().profile))+', which sees their names and an excerpt.':'Files are sorted into categories by name. Choose a route under Generate with to sort them with AI.')}
+        <div class="study-row"><button type="button" class="btn hot" data-study="lms-import" id="lms-go" ${off||!lms.picked.size?'disabled':''}>Add ${plural(lms.picked.size,'file')}</button>${act('lms-close','Cancel')}</div>`;
+    }else if(lms?.courses){
+      body=lms.courses.length?`<label>Course<select class="input" id="lms-course">${lms.courses.map((c,i)=>`<option value="${i}">${esc(c.name)} · ${esc(c.connector)}</option>`).join('')}</select></label>
+        <div class="study-row">${act('lms-files','Show files','hot')}${act('lms-close','Cancel')}</div>`
+        :info(lms.problems?.length?lms.problems.join(' '):lms.connected?'No courses found.':'No connector offers course files yet. Add one in Settings → Add-ons → Connectors. If yours is already there, click Refresh tools.')+act('lms-close','Close');
+    }else body=`${links.length?`<ul class="lms-links">${links.map((x,i)=>`<li><span>${esc(x.name)}<small>${esc(x.connector)}${x.course==='mail'?' · mail and dates only':''}</small></span>
+          ${x.course==='mail'?'':`<button type="button" class="textlink" data-study="lms-files" data-value="${i}" ${off}>Files</button>`}
+          <button type="button" class="textlink" data-study="lms-unlink" data-value="${i}" ${off} aria-label="Unlink ${esc(x.name)}">Unlink</button></li>`).join('')}</ul>`
+        :info('Automata can look for this course in your LMS, Classroom, mail and Drive folders, import its files and find the exam dates.')}
+      <div class="study-row">${act('lms-find',links.length?'Look for more':'Find my material',links.length?'':'hot')}${act('lms-courses','Pick a course')}</div>
+      <form id="lms-folder" class="study-row"><input class="input" id="lms-folder-link" type="url" required aria-label="Drive folder link" placeholder="https://drive.google.com/drive/folders/…"><button class="btn" ${off}>Open Drive folder</button></form>`;
+    return `<section class="lms-import"><h2>Linked sources</h2>${body}</section>`;
+  }
+  async function pickFiles(pick){
+    const cid=course.id;
+    progress='Listing files in '+pick.name+'…';paint();
+    const {files}=await lmsPost({action:'files',connector:pick.connector,course:pick.id});
+    if(course?.id!==cid)return;
+    lms={cid,pick,files,picked:new Set(files.filter(f=>['new','updated'].includes(f.state)).map(f=>f.id))};
+  }
+  async function lmsAction(action,value){
+    const cid=course.id, current=()=>course?.id===cid;
+    if(action==='stop')await lmsPost({action});
+    if(action==='close')lms=null;
+    if(action==='courses'){
+      progress='Asking your sources for your courses…';paint();
+      const found=await lmsPost({action});
+      if(current())lms={cid,...found};
+    }
+    if(action==='files'){
+      const x=course.links[Number(value)];
+      await pickFiles(lms?.courses?lms.courses[Number($('lms-course').value)]:{connector:x.connector,id:x.course,name:x.name});
+    }
+    if(action==='folder'){
+      progress='Opening the folder…';paint();
+      const pick=await lmsPost({action,link:value});
+      if(current())await pickFiles(pick);
+    }
+    if(action==='find'){
+      const profile=draft().profile;
+      await POST('/api/learn/plan',{action:'create',course:cid,name:course.name,profile,build:!course.topics.length});
+      if(current())setCourse(await GET(apiPath(cid)));
+    }
+    if(action==='all'||action==='none')lms.picked=new Set(action==='all'?lms.files.filter(f=>f.state!=='unreadable').map(f=>f.id):[]);
+    if(action==='import'){
+      const c=await lmsPost({action,connector:lms.pick.connector,course:lms.pick.id,name:lms.pick.name,files:[...lms.picked],passed:lms.files.filter(f=>!lms.picked.has(f.id)).map(f=>f.id),profile:draft().profile,revision:course.revision});
+      if(current()){lms=null;setCourse(c);}
+    }
+    if(action==='unlink'&&confirm('Unlink this source? Files you added stay, and Automata stops checking it.')){
+      const x=course.links[Number(value)];
+      const c=await lmsPost({action,connector:x.connector,course:x.course});
+      if(current())setCourse(c);
+    }
+  }
   const draft=()=>inputs.get(course.id);
   const path=(tab='',id='')=>'#/learn'+(course?'/'+course.id:'')+(tab?'/'+tab:'')+(id?'/'+id:'');
   const apiPath=id=>'/api/learn/'+id;
@@ -46,6 +118,7 @@ const Learn = (() => {
     return values.map(v=>`<option value="${esc(v)}" ${v===current?'selected':''}>${esc(labels[v]||v)}</option>`).join('');
   }
   function setCourse(c) {
+    if(c && c.id!==lms?.cid)lms=null;
     course=c;
     topic=c?.topics.find(t=>t.id===parseHash().topic);
     if(c && !inputs.has(c.id)) inputs.set(c.id,{profile:c.profile||defaultProfile()?.id||'',scope:c.scope,kind:AUTO,notes:'',name:'',update:''});
@@ -61,9 +134,13 @@ const Learn = (() => {
     error=''; revealed=flipped=false; index=0; selectedCard=null; scale=1;
     section=route.section;
     setCourse(null);
+    Study.open(route.course==='calendar'?'':route.course||'');
     if(!modesOn())return;
     try{
-      if(route.course){
+      if(route.course==='calendar'){
+        section='calendar';
+        await Study.load();
+      }else if(route.course){
         const [c]=await Promise.all([GET(apiPath(route.course)),loadMath()]);
         if(sequence!==seq)return;
         setCourse(c);
@@ -72,10 +149,32 @@ const Learn = (() => {
           index=Math.max(0,topic.problems.findIndex(q=>route.problem?q.id===route.problem:!last(q)));
         }
       }else{
-        library=(await GET('/api/learn')).courses;
+        [{courses:library}]=await Promise.all([GET('/api/learn'),Study.load()]);
       }
     }catch(e){error=e.message}
   }
+  // After the assistant changed something: fetch it again and stay on the same page.
+  async function reload(){
+    if(S.view!=='learn')return;
+    const seq=sequence;
+    try{
+      if(!course){
+        const [{courses}]=await Promise.all([GET('/api/learn'),Study.load()]);
+        if(seq===sequence)library=courses;
+      }else{
+        const c=await GET(apiPath(course.id));
+        if(seq!==sequence)return;
+        const problem=topic?.problems[index]?.id;
+        setCourse(c);
+        if(section==='topic'&&!topic)section='map';
+        if(!c.topics.length)section='materials';
+        if(topic)index=Math.max(0,topic.problems.findIndex(q=>q.id===problem));
+      }
+    }catch(e){error=e.message}
+    if(seq===sequence)paint();
+  }
+  const context=()=>course?{section,topic:topic?.id||'',problem:section==='topic'?topic?.problems[index]?.id||'':'',card:section==='cards'?selectedCard||'':''}:{section:section||'home'};
+  const here=()=>({course,topic:section==='topic'?topic:null,section});
   function paint(){
     if(S.view!=='learn')return;
     const previous=main.querySelector('.map-scroll');
@@ -87,7 +186,7 @@ const Learn = (() => {
   }
   function mount(){
     clearTimeout(timer);
-    if(!course)return;
+    if(!course){Study.fresh();return}
     const map=main.querySelector('.map-scroll');
     if(map && scale===1 && !map.dataset.fitted){
       const surface=map.querySelector('.map-surface');
@@ -123,11 +222,11 @@ const Learn = (() => {
           const result=await GET(url);
           if(!active())return;
           if(current!==sequence || S.view!=='learn')return;
-          const revised=course.job.revise;
+          const revised=course.job.revise, imported=course.job.importing;
           setCourse(result);
           // A change can rewrite the scope; keep the build form in step so a rebuild doesn't undo it.
           if(revised && !result.job.error)draft().scope=result.scope;
-          if(!revised && !result.job.busy && !result.job.error && section==='materials' && result.topics.length){
+          if(!revised && !imported && !result.job.busy && !result.job.error && section==='materials' && result.topics.length){
             go(path('map'));return;
           }
           if(!result.job.busy && focusAfter && topic){
@@ -145,18 +244,17 @@ const Learn = (() => {
   function home(){
     return `<div class="learn-intro">
       <div><h1 class="tagword" data-word="Learn">${tagWord('Learn',2)}</h1><p>Turn course material into a concept map, practice problems and spaced reviews.</p>
-        <form id="course-create"><label for="course-name">Course name</label>
-          <div class="study-row"><input class="input" id="course-name" required maxlength="140" placeholder="e.g. Linear Algebra"><button class="btn hot">Create course ${icon('arrow')}</button></div>
-        </form></div>
+        ${Study.createForm()}</div>
       <button class="sculpture" aria-label="Expand the learning core"><canvas id="core"></canvas></button>
     </div>
-    ${library.length?`<h2>My courses</h2><div class="learn-library">${library.map(c=>`<a href="#/learn/${c.id}" data-course="${c.id}" title="Right-click for options">${icon('folder')}<strong>${esc(c.name)}</strong>${icon('chevron')}</a>`).join('')}</div>`:''}`;
+    ${library.length?`<h2>My courses</h2><div class="learn-library">${library.map(c=>`<a href="#/learn/${c.id}" data-course="${c.id}" title="Right-click for options">${icon('folder')}<strong>${esc(c.name)}</strong>${icon('chevron')}</a>`).join('')}</div>`:''}
+    ${Study.desk()}`;
   }
   function draftPreview(job){
     const {topics=0,problems=0,cards=0}=job.counts||{};
-    return `<div class="study-kicker">Live draft · ${esc(job.target||'Learn')}</div>
+    return `<div class="study-kicker">${job.importing?'Finding material':'Live draft'} · ${esc(job.target||'Learn')}</div>
       <strong role="status">${esc(job.message)}</strong>
-      ${job.revise?'':`<div class="study-note">${job.practice?problems+' problems':topics+' topics'} · ${cards} recall cards</div>`}
+      ${job.revise||job.importing?'':`<div class="study-note">${job.practice?problems+' problems':topics+' topics'} · ${cards} recall cards</div>`}
       ${(job.rows||[]).slice().reverse().map((row,i)=>`<div class="draft-item">
         ${row.links.map(x=>mathLabel(x)).join(' + ')}${row.links.length?' → ':''}<b>${mathLabel(row.title)}</b>
         ${!i&&row.detail?`<div class="study-note">${mathLabel(row.detail)}</div>`:''}</div>`).join('')}`;
@@ -164,20 +262,22 @@ const Learn = (() => {
   function workshop(job){
     return `<section class="learn-live">
       <div class="study-track" aria-hidden="true"><div class="study-pal"><canvas id="core" data-study-core></canvas><span></span></div></div>
-      <div class="study-draft">${draftPreview(job)}</div></section>`;
+      <div class="study-draft">${draftPreview(job)}</div>${job.importing&&canImport()?button('lms-stop','Stop'):''}</section>`;
   }
   function view(){
     if(!modesOn())return '<div class="learn-page">Learn is off for phones. Turn it on in Settings → Phone access on the PC.</div>';
     const notice=error||course?.job.error;
     const message=progress||course?.job.message;
     let content;
-    if(!course)content=home();
+    if(!course)content=section==='calendar'?listing()+Study.calendar():home();
     else{
       const views={materials,stats,cards:review,topic:lesson,map:conceptMap};
       const body=Object.hasOwn(views,section)?views[section]():materials();
       content=`${listing()}<div class="learn-title"><h1>${esc(course.name)}</h1>
         ${course.topics.length&&exams().length?`<div class="exam-switch" aria-label="Assessment">${course.assessments.map(a=>`<button data-study="exam" data-value="${esc(a.name)}" aria-pressed="${a.name===exam}" ${a.weight||a.coverage?`title="${esc([a.weight,a.coverage].filter(Boolean).join(' · '))}"`:''}>${esc(a.name)}</button>`).join('')}</div>`:''}</div>
         ${course.topics.length?`<nav class="learn-tabs">${tabs.map(([id,name])=>`<a href="${path(id)}" ${(section==='topic'?'map':section)===id?'aria-current="page"':''}>${name}${id==='cards' && due().length?` <b>${due().length}</b>`:''}</a>`).join('')}</nav>`:''}
+        ${Study.nextExam(course.id)}
+        ${course.job.notice?info(course.job.notice):''}
         ${course.dirty?info('Source list changed. Rebuild the map in Materials to refresh its references.'):''}
         ${body}`;
     }
@@ -196,8 +296,9 @@ const Learn = (() => {
     return `<div class="learn-columns">
       <div><div class="spread"><h2>Course materials</h2><select aria-label="Material type" data-lesson-input="kind" class="input">${options(uploadKinds,d.kind,kindLabels)}</select></div>
         <label class="dropzone" id="study-drop">${icon('plus')}<strong>${dropText[d.kind]?.[0]||'Add '+d.kind.toLowerCase()+' files'}</strong>
-        <small>Drop files or browse · ${dropText[d.kind]?.[1]||'PDF, DOCX, PPTX, images, text, or .zip · 32 MB each'}</small>
+        <small>Drop files or browse · ${dropText[d.kind]?.[1]||'PDF, DOCX, PPTX, images, text, or .zip/.rar/.7z · 32 MB each'}</small>
         <input type="file" multiple id="course-files" aria-label="Upload course materials"></label>
+        ${lmsPanel()}
         <details class="paste-material" ${d.notes?'open':''}><summary>Paste material</summary>
         <input class="input" data-lesson-input="name" placeholder="Source title" value="${esc(d.name)}">
         <textarea class="input" rows="5" data-lesson-input="notes" placeholder="Paste your handout, questions or notes…">${esc(d.notes)}</textarea>
@@ -478,7 +579,7 @@ const Learn = (() => {
     return `<div class="study-panel practice">
       <div class="spread"><h2>Practice</h2><select aria-label="Select problem" data-problem class="input">
         ${t.problems.map((p,i)=>`<option value="${i}" ${index===i?'selected':''}>${i+1} / ${t.problems.length} · ${last(p)?outcomes[last(p)]:'Untried'}</option>`).join('')}</select></div>
-      <div class="study-kicker">${mathLabel(q.kind)} · ${q.difficulty}/10 · ${format} · ${esc(q.exam||exam)}</div><div class="body">${math(q.question)}</div>
+      <div class="study-kicker">${mathLabel(q.kind)} · ${q.difficulty}/10 · ${format} · ${esc(q.exam||exam)} · ${q.check==='passed'?'<span title="A separate solution in Python reached the same answer">Answer checked</span>':'<span title="No program has confirmed this answer. Proofs and definitions can’t be checked this way">Not checked</span>'}</div><div class="body">${math(q.question)}</div>
       ${entry(q)}
       <details><summary>Hint</summary><div class="body">${math(q.hint)}</div></details>
       ${revealed || (r.result && r.result.verdict!=='unclear')?`<div class="worked body"><h3>Solution</h3>${math(q.solution)}</div>
@@ -606,7 +707,7 @@ const Learn = (() => {
     for(const batch of batches){
       if(seq!==sequence || S.view!=='learn')return;
       const label=batch.length===1?batch[0].name:batch.length+' files';
-      const hasZip=batch.some(f=>/\.zip$/i.test(f.name));
+      const hasZip=batch.some(f=>/\.(zip|rar|7z)$/i.test(f.name));
       const big=batch.some(f=>f.size>=8*1024*1024);
       progress='Reading '+label;
       paint();
@@ -635,6 +736,7 @@ const Learn = (() => {
     const d=draft();
     const q=topic?.problems[index];
     if(recording && action!=='voice')throw Error('Stop the recording before continuing.');
+    if(action.startsWith('lms-'))return lmsAction(action.slice(4),value);
     switch(action){
       case 'voice': await dictate(q); break;
       case 'silence': silence();break;
@@ -749,11 +851,18 @@ const Learn = (() => {
     }
   }
   document.addEventListener('submit',event=>{
+    if(event.target.id==='lms-folder'){
+      event.preventDefault();
+      const link=$('lms-folder-link').value.trim();
+      if(link)perform(()=>lmsAction('folder',link));
+      return;
+    }
     if(event.target.id!=='course-create')return;
     event.preventDefault();
-    const name=$('course-name').value.trim();
+    const name=$('course-name').value.trim(), find=event.submitter?.value==='find';
     if(name)perform(async()=>{
-      const c=await POST('/api/learn',{name});
+      const c=await (find?POST('/api/learn/plan',{action:'create',name}):POST('/api/learn',{name}));
+      Study.created();
       if(S.view==='learn')go('#/learn/'+c.id+'/materials');
     });
   });
@@ -769,6 +878,11 @@ const Learn = (() => {
   });
   document.addEventListener('change',event=>{
     const el=event.target;
+    if(el.dataset.lmsFile&&lms?.picked){
+      lms.picked[el.checked?'add':'delete'](el.dataset.lmsFile);
+      $('lms-go').textContent='Add '+plural(lms.picked.size,'file');
+      $('lms-go').disabled=!lms.picked.size;
+    }
     if(el.id==='study-photo' && el.files[0])perform(()=>photo(el.files[0],topic.problems[index]));
     if(el.name==='learn-choice'){
       const q=topic.problems[index];
@@ -823,5 +937,5 @@ const Learn = (() => {
     library=library.filter(x=>x.id!==id);
     toast('Deleted '+c.name);
   }
-  return {view,load,mount,upload};
+  return {view,load,mount,upload,paint,perform,reload,context,here};
 })();

@@ -1,6 +1,8 @@
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch,Mock
+from urllib.parse import urlsplit
 from core import site_sessions as sites,workspace
 from test_workspace import FakeGen,scripted
 
@@ -44,6 +46,44 @@ class Profiles(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sites.fields(page)
             browser.close()
+
+    def test_open_page_with_frames(self):
+        """PeopleSoft-style site: signed in only while the window is open, content in frames."""
+        from playwright.sync_api import BrowserType
+        real,contexts=BrowserType.launch_persistent_context,[]
+        site="https://test.invalid"
+        pages={"/":"Signed out <iframe src=/hidden style='display:none'></iframe>",
+               "/portal":"<p>Student Center</p><iframe src=/schedule></iframe><iframe src=https://ads.invalid/x></iframe>"
+                         "<iframe src=/hidden style='display:none'></iframe>",
+               "/schedule":"<b>CS F214</b> MWF 10:00 <input value=typed>","/hidden":"hidden frame","/x":"other site",
+               "/locked":"<iframe src=/signin></iframe>","/signin":"<input type=password>"}
+        def launch(engine,*args,**kwargs):
+            ctx=real(engine,*args,**{**kwargs,"headless":True})
+            ctx.route("**/*",lambda r:r.fulfill(content_type="text/html",body=pages[urlsplit(r.request.url).path]))
+            contexts.append(ctx)
+            return ctx
+        with tempfile.TemporaryDirectory() as tmp,patch.object(BrowserType,"launch_persistent_context",launch),patch.object(
+                sites,"origin",lambda url:"https://"+urlsplit(url).hostname):
+            sessions=sites.Sessions(tmp)
+            sessions.visit(site+"/portal","login")
+            text=sessions.visit(site+"/","read")
+            self.assertIn("/portal",text.split("\n")[0])
+            for word in ("Student Center","CS F214","MWF 10:00"):
+                self.assertIn(word,text)
+            for word in ("Signed out","hidden frame","other site","typed"):
+                self.assertNotIn(word,text)
+            # An exact address still opens that page.
+            self.assertIn("CS F214",sessions.visit(site+"/schedule","read"))
+            with self.assertRaisesRegex(ValueError,"Sign in"):
+                sessions.visit(site+"/locked","read")
+            sessions.visit(site+"/","login")
+            self.assertEqual(len(contexts),1)
+            worker=next(t for t in threading.enumerate() if getattr(t,"_target",None)==sessions.worker)
+            with patch.object(sites,"showing",side_effect=RuntimeError("stop the worker")):
+                with self.assertRaises(ValueError):
+                    sessions.visit(site+"/","read")
+            worker.join(10)
+            self.assertFalse(worker.is_alive())
 
     def test_persistent_profile(self):
         from playwright.sync_api import BrowserType

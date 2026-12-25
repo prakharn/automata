@@ -65,7 +65,6 @@
   .sculpture{order:-1}
   .title-plane{position:relative;inset:auto;margin-top:-6px}
   .title-plane h1{font-size:clamp(38px,11vw,52px);margin:0}
-  .title-plane .hairline{display:none}
   .stamp{font-size:9px}
   .desk{padding:0 16px;flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
   .desk::-webkit-scrollbar{display:none}
@@ -97,7 +96,7 @@
      and the notepad opens as a sheet */
   .layout{display:flex;flex-direction:column}
   .layout>.aside{display:block}
-  .layout>.aside:not(:has(.proposal, #note-area:not([hidden]))){display:none}
+  .layout>.aside:not(:has(.proposal, #stats-area, #note-area:not([hidden]))){display:none}
   .layout>.facts,.layout>.aside{order:-1}
   .layout>.article{order:0}
   .layout>.aside:has(#note-area:not([hidden])){order:0;position:fixed;left:0;right:0;bottom:0;z-index:35;margin:0;

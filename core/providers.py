@@ -925,16 +925,17 @@ def _bounded(profile, system, messages, cancel, opts):
 def complete_json(profile, system, prompt, schema, options=None) -> dict:
     _check(profile)
     call = _IMPL[profile["kind"]][1]
+    keys = tuple(schema.get("properties", ()))
     text = call(profile, system, prompt, schema, options) if options else call(profile, system, prompt, schema)
     try:
-        return parse_json(text)
+        return parse_json(text, keys)
     except ValueError:
         # One retry with a firmer reminder; small local models sometimes add prose.
         if (options or {}).get("preview"):
             options["preview"](None)
         retry_prompt = prompt + "\n\nReturn ONLY the JSON object, no other text."
         text = call(profile, system, retry_prompt, schema, options) if options else call(profile, system, retry_prompt, schema)
-        return parse_json(text)
+        return parse_json(text, keys)
 
 
 def list_models(profile) -> list[str]:
@@ -948,18 +949,49 @@ def list_models(profile) -> list[str]:
         raise ProviderError("That address answered, but not like a model server.") from None
 
 
-def parse_json(text: str) -> dict:
-    """Pull the first JSON object out of a model reply (tolerates code fences and prose)."""
-    text = (text or "").strip()
-    fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if fence:
-        text = fence.group(1).strip()
+# LaTeX commands that start like a JSON escape: "\frac" would otherwise load as a form feed and "rac".
+# A backspace or form feed never belongs in a reply, so every word after \b or \f counts.
+_LATEX = re.compile(r"\\(?:\\|(?:([bf][a-zA-Z]+|nabla|nearrow|newline|nexists|nleq|ngeq|nmid|nonumber|notin|nparallel|"
+                    r"nsubseteq|rangle|rbrace|rceil|rfloor|rho|rightarrow|rightleftharpoons|right|rvert|tanh|tau|tbinom|"
+                    r"textbf|textit|textrm|texttt|text|tfrac|therefore|theta|tilde|times|triangleq?)|"
+                    r"(natural|neg|neq|ne|ni|not|nu|tag|tan|top|to))(?![a-zA-Z]))")
+_ESCAPE = re.compile(r'\\(u[0-9a-fA-F]{4}|["\\/bfnrt]|)')
+
+
+def load_json(text: str):
+    """json.loads for text a model wrote, where LaTeX backslashes are often not doubled."""
+    def latex(m):
+        # "\neq" may also be a new line and a variable eq, so the second group counts only inside $...$.
+        inside = m[2] and text.count("$", text.rfind('"', 0, m.start()) + 1, m.start()) % 2
+        return "\\" + m[0] if m[1] or inside else m[0]
+    text = _LATEX.sub(latex, text)
     try:
-        obj = json.loads(text)
-        if isinstance(obj, dict):
-            return obj
+        return json.loads(text)
     except ValueError:
-        pass
+        # Double each backslash JSON doesn't know (\alpha, \{), and allow line breaks inside strings.
+        return json.loads(_ESCAPE.sub(lambda m: m[0] if m[1] else "\\\\", text), strict=False)
+
+
+def parse_json(text: str, keys=()) -> dict:
+    """Pull the first JSON object out of a model reply (tolerates code fences and prose).
+
+    With `keys`, only an object that has one of them counts. When the whole reply can't be read,
+    this keeps a piece from inside it, such as a single problem, from passing for the answer."""
+    text = (text or "").strip()
+
+    def read(part):
+        try:
+            obj = load_json(part)
+        except (ValueError, RecursionError):
+            return None
+        return obj if isinstance(obj, dict) and (not keys or any(k in obj for k in keys)) else None
+
+    obj = read(text)  # before looking for a fence: an answer can hold fenced code in its strings
+    fence = None if obj is not None else re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if fence:
+        obj = read(fence.group(1).strip())
+    if obj is not None:
+        return obj
     start = text.find("{")
     while start != -1:
         depth, in_str, esc = 0, False, False
@@ -979,12 +1011,9 @@ def parse_json(text: str) -> dict:
             elif ch == "}":
                 depth -= 1
                 if depth == 0:
-                    try:
-                        obj = json.loads(text[start:i + 1])
-                        if isinstance(obj, dict):
-                            return obj
-                    except ValueError:
-                        pass
+                    obj = read(text[start:i + 1])
+                    if obj is not None:
+                        return obj
                     break
         start = text.find("{", start + 1)
     raise ValueError("No JSON object in the model's reply")

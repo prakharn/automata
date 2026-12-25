@@ -341,7 +341,7 @@ class ToolLimitTests(ToolBase):
         list(workspace.stream(gen, "", [dict(role="user", content="Find Nimbus")], {}, provider))
         system, messages = seen[-1]
         self.assertIn("Nimbus is active", messages[-1]["content"])
-        self.assertIn("partial results", messages[-1]["content"])
+        self.assertIn("Too long to show at once", messages[-1]["content"])
         self.assertLessEqual(workspace.estimate(system, messages), workspace.budget(gen.config, {}))
 
     def test_oversized_result_without_query_match_is_not_fatal(self):
@@ -351,7 +351,7 @@ class ToolLimitTests(ToolBase):
         provider, seen = scripted([("text", '@tool {"tool":"read","arg":"big.txt"}')], [("text", "It's too big to read here.")])
         text, _ = self.run_stream(gen, provider)
         self.assertEqual(text, "It's too big to read here.")
-        self.assertIn("overflow", seen[-1][1][-1]["content"])
+        self.assertIn("Too long to show at once", seen[-1][1][-1]["content"])
 
 
 BOOK = "\n\n".join(f"[p. {n}]\n" + f"Page {n} text about chapter {n // 10 + 1}. " * 60 for n in range(1, 41))
@@ -464,11 +464,125 @@ class PythonToolTests(ToolBase):
     def test_runaway_programs_are_stopped(self):
         self.assertIn("stopped", workspace.sandbox.run("while True: pass"))
 
+    def test_a_fresh_install_offers_python_for_puzzles(self):
+        gen = FakeGen(self.cfg)
+        gen.app.store.settings = lambda: {"workspace": {}}  # never saved: the defaults apply
+        provider, seen = scripted([("text", "ok")])
+        self.run_stream(gen, provider)
+        self.assertNotIn("- python:", seen[0][0])  # "hi"
+        puzzle = "Who owns the zebra? Clues: the Brit lives in the red house."  # no maths or code words
+        provider, seen = scripted([("text", "ok")], [("text", "ok")])
+        list(workspace.stream(gen, "system", [dict(role="user", content=puzzle)], {}, provider))
+        self.assertIn("- python:", seen[0][0])
+
     def test_locked_chats_get_no_python(self):
         gen = FakeGen(workspace.validate(dict(folder=self.folder.name, guard="locked", python=True)))
         provider, seen = scripted([("text", "ok")])
         self.run_stream(gen, provider)
         self.assertNotIn("- python:", seen[0][0])
+
+
+@unittest.skipUnless(workspace.sandbox.available(), "needs bubblewrap")
+class CertificateTests(ToolBase):
+    QUESTION = "How many ways can 3 people sit in 4 numbered chairs?"
+    GOOD = ("import math\ndef certificate():\n    r = math.perm(4, 3)\n    assert r == 4 * 3 * 2\n"
+            "    return r\nprint(certificate())")
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {**self.cfg, "python": True}
+
+    def tool(self, program):
+        import json
+        return [("text", "@tool " + json.dumps({"tool": "python", "arg": program}))]
+
+    def ask(self, provider, question=QUESTION, mode="auto"):
+        gen = FakeGen(self.cfg)
+        gen.context, gen.mode = {}, mode
+        out = list(workspace.stream(gen, "system", [dict(role="user", content=question)], {}, provider))
+        return gen, "".join(c for k, c in out if k == "text")
+
+    def test_a_passing_certificate_lets_the_answer_through(self):
+        provider, seen = scripted(self.tool(self.GOOD), [("text", "There are 24 ways.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "There are 24 ways.")
+        self.assertIn("# Certificate", seen[0][0])
+        self.assertEqual(gen.context["note"], "Certificate passed.")
+        self.assertEqual(len(seen), 2)
+
+    def test_an_answer_without_a_certificate_is_held_and_sent_back(self):
+        provider, seen = scripted([("text", "It's 12.")], self.tool(self.GOOD), [("text", "24 ways.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "24 ways.")  # the unchecked answer never reached the user
+        self.assertTrue(seen[1][1][-1]["content"].startswith("Automata hasn't shown this answer: no certificate"))
+        self.assertEqual(gen.context["note"], "Certificate passed.")
+
+    def test_a_failing_certificate_comes_back_to_the_model(self):
+        bad = "def certificate():\n    r = 12\n    assert r == 24, r\n    return r\nprint(certificate())"
+        provider, seen = scripted(self.tool(bad), [("text", "It's 12.")], self.tool(self.GOOD), [("text", "24.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "24.")
+        reminder = seen[2][1][-1]["content"]
+        self.assertIn("the certificate didn't pass", reminder)
+        self.assertIn("AssertionError", reminder)
+
+    def test_it_stops_asking_after_two_reminders(self):
+        bad = "def certificate():\n    assert False\nprint(certificate())"
+        provider, seen = scripted(self.tool(bad), [("text", "12.")], self.tool(bad), [("text", "12.")],
+                                  self.tool(bad), [("text", "Still 12.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "Still 12.")
+        self.assertEqual(gen.context["note"], "Certificate did not pass. Answer unverified.")
+
+    def test_the_model_may_keep_an_answer_nothing_can_check(self):
+        provider, seen = scripted([("text", "About 24.")], [("text", "About 24.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "About 24.")
+        self.assertEqual(gen.context.get("note", ""), "")
+
+    def test_returning_true_is_not_a_certificate(self):
+        lazy = "def certificate():\n    assert 24 == 24\n    return True\nprint(certificate())"
+        provider, seen = scripted(self.tool(lazy), [("text", "24.")], self.tool(self.GOOD), [("text", "24 ways.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "24 ways.")
+        self.assertIn("has to return the answer itself", seen[2][1][-1]["content"])
+
+    def test_the_exact_calculator_counts_as_a_check(self):
+        provider, seen = scripted([("text", '@tool {"tool": "calculate", "arg": "perm(4, 3)"}')], [("text", "24.")])
+        gen, text = self.ask(provider)
+        self.assertEqual((text, len(seen)), ("24.", 2))
+        self.assertEqual(gen.context.get("note", ""), "")
+
+    def test_a_calculated_step_does_not_check_a_different_answer(self):
+        provider, seen = scripted([("text", '@tool {"tool": "calculate", "arg": "4*3"}')], [("text", "It's 25.")],
+                                  self.tool(self.GOOD), [("text", "24 ways.")])
+        gen, text = self.ask(provider)
+        self.assertEqual(text, "24 ways.")
+        self.assertIn("no certificate ran", seen[2][1][-1]["content"])
+
+    def test_only_an_answer_stating_the_result_is_certified(self):
+        provider, _ = scripted(self.tool(self.GOOD), [("text", "There are 24 ways.")])
+        self.assertTrue(self.ask(provider)[0].certificate.certified("so 24"))
+        provider, _ = scripted(self.tool(self.GOOD), [("text", "There are 25 ways.")])
+        self.assertFalse(hasattr(self.ask(provider)[0], "certificate"))
+
+    def test_no_certificate_for_chat_or_fast_answers(self):
+        for question, mode in (("hi", "auto"), ("What's the capital of France?", "auto"), (self.QUESTION, "fast")):
+            provider, seen = scripted([("text", "ok")])
+            gen, text = self.ask(provider, question, mode)
+            self.assertEqual(text, "ok")
+            self.assertNotIn("# Certificate", seen[0][0], question)
+
+    def test_which_questions_want_one(self):
+        from core import certificate
+        for q in ("How many ways can 3 people sit in 4 chairs?", "What is the remainder of 2^100 divided by 7?",
+                  "Solve this logic puzzle: the clues are ...", "Find the smallest n with 3 divisors above 100",
+                  "Who owns the zebra? Clues: 1. The Brit lives in the red house."):
+            self.assertTrue(certificate.wanted(q), q)
+        for q in ("hi", "What's the capital of France?", "Write a Python function that adds 2 and 3",
+                  "What is 2+2? Explain your answer.",
+                  "Explain this code: x = 1 + 2", "Tell me a story about 2 dragons"):
+            self.assertFalse(certificate.wanted(q), q)
 
 
 class CountingTests(ToolBase):

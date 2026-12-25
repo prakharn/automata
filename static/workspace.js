@@ -149,6 +149,8 @@ const Workspace = (() => {
       ${field('Guardrail mode',select('guard',[['auto','Off · run automatically'],['ask','Ask before each action'],['readonly','Read only · ask each time'],['locked','Block tools']]))}
       <p id="ws-auto-warn" ${c.guard==='auto'?'':'hidden'}>Enabled tools run without confirmation. The model can change files and run enabled commands as your user. Tool output goes to your selected model.</p>
       ${check('review_edits','Require a diff review before file edits, even in automatic mode')}
+      ${check('connector_guard','Ask before risky actions after reading connector data, even in automatic mode')}
+      <p>Mail and other connector data can contain text meant to trick the model. When on, a reply that has read any asks before it goes online, runs a command, changes a file or uses a connector tool that isn’t read-only.</p>
       ${field('Additional model instructions',area('instructions'))}
       <h3>Access on this PC</h3>
       ${check('web','Search the web and read public HTTPS pages')}
@@ -158,7 +160,8 @@ const Workspace = (() => {
       <p>Enter a public HTTPS address and sign in directly in Chromium. Each site has a separate local profile. Use the site’s remember-me option if available. Close its windows before forgetting a profile.</p>
       <div class="manager-actions"><input class="input" id="ws-site-url" type="url" placeholder="https://example.org/login" aria-label="Website sign-in URL"><button class="btn hot" data-site="login">Open sign-in</button><button class="btn flat" data-site="list">Refresh</button></div>
       <div id="ws-sites" role="status"></div>
-      <p>In a PC Workspace chat use <code>/session https://example.org/account summarize</code> or <code>/fill https://example.org/form</code> followed by your instructions. Visible page text or form labels go to the selected model. Never enter passwords or login codes in chat. Review proposed values before filling, then submit yourself in Chromium.</p>
+      <p>In a PC Workspace chat use <code>/session https://example.org/account summarize</code> or <code>/fill https://example.org/form</code> followed by your instructions. With the sign-in window open, a bare site address reads the page you’re on. Visible page text or form labels go to the selected model. Never enter passwords or login codes in chat. Review proposed values before filling, then submit yourself in Chromium.</p>
+      <p><code>/use https://example.org find last year’s papers</code> goes further: Automata opens pages, presses links and searches in a Chromium window you can watch. After the first visit a site’s name is enough, such as <code>/use example …</code>. It asks you before sending a form or pressing anything that looks like it changes something, whatever the guardrail mode. It stops at bot checks and stays off sites that turn AI tools away.</p>
       ${field('Search server · SearXNG address, blank for DuckDuckGo',`<input class="input" id="ws-search" type="text" placeholder="http://127.0.0.1:8888" value="${esc(String(c.search??''))}">`)}
       ${field('Workspace folder · absolute path',input('folder'))}
       ${field('Files',select('files',[['off','Disabled'],['read','List and read'],['write','Read, create and edit']]))}
@@ -172,8 +175,10 @@ const Workspace = (() => {
       <p>Code runs this command in your project as your user, independently of general shell access. Automatic detection supports common Python, Node, Rust and Go projects. If no suite is found, Automata can generate isolated checks for standalone Python functions. Related edits are checked together. Code retries failures and stops on repeated failures, cancellation or its work limit. Browser access enables offline Chromium checks for static pages. Screenshots stay in the local data folder under checks.</p>
       <h3>General shell access</h3>
       ${check('shell','Let the model run commands')}
+      ${check('terminal','Full terminal · any command, any folder, with sudo')}
+      <p>Gives the model a real shell on this PC: pipes, scripts, installs and up to 10 minutes per command. It can read, change or delete anything you can${c.guard==='auto'?', and with guardrails Off it runs without asking':''}. For sudo, a window on this PC shows the command and asks for your password each time. The model never sees it.</p>
       ${field('Optional command limits · one exact command per line',area('commands'))}
-      <p>Leave the list empty to allow any direct command when shell access is on. Commands run as your user and can access files outside this folder. Stay local disables web access, shell commands and host project tests.</p>
+      <p>The list doesn’t apply to Full terminal. Without it, leave the list empty to allow any single command without pipes or scripts, up to 15 seconds. Commands run as your user and can access files outside this folder. Stay local disables web access, shell commands and host project tests.</p>
       <div class="ws-save"><button class="btn hot" data-act="saveworkspace">Save settings</button></div></div>`;
   }
   async function usage(action='view'){
@@ -214,6 +219,15 @@ const Workspace = (() => {
       dialog.querySelector('.hot').textContent='Apply change';
       pre.className='code-diff';
       pre.innerHTML=CodeMode.diffHTML(data.request.diff)||'Create empty file';
+    }else if(data.request.tool==='shell'){
+      dialog.classList.add('wide');
+      dialog.querySelector('h2').textContent='Run this command?';
+      dialog.querySelector('.hot').textContent='Run';
+      pre.style.whiteSpace='pre-wrap';
+      pre.textContent=data.request.arg+(data.request.notice?'\n\n'+data.request.notice:'');
+    }else if(data.request.tool==='site'){
+      pre.style.whiteSpace='pre-wrap';
+      pre.textContent=data.request.arg+(data.request.notice?'\n\n'+data.request.notice:'');
     }else pre.textContent=JSON.stringify(data.request,null,2);
     dialog.querySelectorAll('button').forEach(b=>{
       b.removeAttribute('data-act');
@@ -231,6 +245,8 @@ const Workspace = (() => {
   }
   document.addEventListener('change',e=>{
     if(e.target.id==='upload-files'){add(Array.from(e.target.files));e.target.value=''}
+    if(e.target.id==='ws-terminal'&&e.target.checked)$('ws-shell').checked=true;
+    if(e.target.id==='ws-shell'&&!e.target.checked)$('ws-terminal').checked=false;
     if(e.target.id==='ws-guard'&&$('ws-auto-warn'))$('ws-auto-warn').hidden=e.target.value!=='auto';
   });
   document.addEventListener('paste',e=>{if(enabled() && e.target.id==='composer' && e.clipboardData.files.length){e.preventDefault();add(e.clipboardData.files)}});

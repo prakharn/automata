@@ -1,6 +1,6 @@
 /* Automata service worker: keeps the app shell available; never caches API data. */
-const CACHE = 'automata-shell-v54';
-const SHELL = ['/lab.css','/lab.js','/timer.html','/timer.js','/timer.css','/library.css','/library.js','/hold-store.js','/hold.js','/', '/app.css', '/automata.css', '/automata.js', '/core.js', '/cormorant-500.woff2', '/unbounded-500.woff2', '/space-grotesk-400.woff2', '/space-grotesk-600.woff2', '/ibm-plex-mono-400.woff2', '/markdown.js', '/models.js', '/models.css', '/managers.js','/managers.css','/voice.js','/voice.css','/mic.js','/app.js', '/code.js', '/code.css', '/stats.js', '/mobile.css', '/workspace.js', '/learn.js', '/learn.css', '/katex.min.js', '/markdown-it.min.js', '/highlight.min.js', '/theme.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
+const CACHE = 'automata-shell-v62';
+const SHELL = ['/lab.css','/lab.js','/library.css','/library.js','/hold-store.js','/hold.js','/', '/app.css', '/automata.css', '/automata.js', '/core.js', '/cormorant-500.woff2', '/unbounded-500.woff2', '/space-grotesk-400.woff2', '/space-grotesk-600.woff2', '/ibm-plex-mono-400.woff2', '/markdown.js', '/models.js', '/models.css', '/managers.js','/managers.css','/voice.js','/voice.css','/mic.js','/app.js', '/code.js', '/code.css', '/stats.js', '/mobile.css', '/workspace.js', '/learn.js', '/learn.css', '/study.js', '/study.css', '/katex.min.js', '/markdown-it.min.js', '/highlight.min.js', '/theme.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

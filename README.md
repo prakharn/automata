@@ -52,7 +52,7 @@ Try asking *“What did we decide about offline access, and what’s still open?
 
 Automata looks for a project test command and recognizes common Python, JavaScript, Rust, and Go layouts. Set an explicit command in **Settings → Tools & context** for a custom environment or a running backend.
 
-With browser access enabled, Code can exercise static pages in a fresh offline Chromium profile. Put interaction checks in `tests/<page-name>.checks.json`. See [the timer checks](tests/timer.checks.json) for a working example.
+With browser access enabled, Code can exercise static pages in a fresh offline Chromium profile. Put interaction checks in `tests/<page-name>.checks.json`.
 
 The repair loop stops on repeated identical failures, cancellation, or its work limit. A timeout leaves the result unverified. **Project test commands run as your user, independently of shell access.** Connect projects you trust.
 
@@ -125,7 +125,7 @@ Select the route below the message box. Try *“Explain why averaging four indep
 
 Choose settings independently for Workspace, Code, Research Lab, and Learn. In **Teacher review**, a student drafts an answer, a teacher critiques it, and the student revises. In **Council**, independent models and personas answer before a final synthesis. These workflows use extra model calls.
 
-Review and edit what Automata remembers about you in Settings. Use the skill and add-on managers to customize the tools available to your models.
+Review and edit what Automata remembers about you in Settings. Use the skill and add-on managers to customize the tools available to your models. Connect MCP programs under **Settings → Add-ons → Connectors**.
 
 </details>
 
@@ -136,7 +136,7 @@ Web search starts enabled. Try `/search Python asyncio documentation` in Workspa
 
 To run the bundled SearXNG configuration with Docker, run `cd searxng && docker compose up -d` and set **Search server** to `http://127.0.0.1:8888`. Upstream search engines still receive queries.
 
-The browser can keep signed-in sessions and fill forms. The Library connects to Gmail, Drive, and Classroom. Control file access, shell commands, browser access, and approval prompts in Settings. Tool results can include file contents and go to the selected model.
+The browser can keep signed-in sessions and fill forms. `/use https://example.org …` lets the model work a website step by step in a window you can watch, asking before it sends or changes anything. The Library connects to Gmail, Drive, and Classroom. Control file access, shell commands, browser access, and approval prompts in Settings. Tool results can include file contents and go to the selected model.
 
 </details>
 
@@ -185,8 +185,15 @@ The default database is `.data/automata.db` beside the app on Linux and macOS, o
 | `core/providers.py`, `core/roles.py`, `core/swarm.py` | Model routes and collaboration |
 | `core/workspace.py`, `core/research.py` | Tool calls and web research |
 | `core/coding.py`, `core/verification.py`, `core/ui_checks.py` | Projects, test commands, browser checks |
+| `core/connectors.py` | Tools from connected MCP programs |
 | `core/lab.py`, `core/papers.py` | Research rounds, paper selection, citations |
 | `core/learn.py` | Course maps, practice, spaced review |
+| `core/course_import.py` | Finds and imports course files from connected sources |
+| `core/study_plan.py` | Learn's calendar, updates and background checks |
+| `core/inbox.py` | Sorts new mail into needs action, good to know and ignored |
+| `core/background.py` | The same checks from a timer while Automata is closed (`--check`) |
+| `core/exam_dates.py` | Reads exam dates from handouts and posts without a model |
+| `core/learn_chat.py` | The assistant beside every Learn page |
 | `static/` | Vanilla JavaScript, CSS, bundled fonts |
 
 Run from the project directory with the virtual environment active.

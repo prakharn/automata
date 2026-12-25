@@ -44,7 +44,7 @@ const CodeMode=(()=>{
       <label class="field">Project test command<input class="input" id="code-tests" placeholder="Detect automatically" value="${esc(cfg.test_command)}"></label>
       <p>Project tests run as your user, independently of the shell tool. This folder and its file access are shared with Workspace. ${cfg.computer?'Computer-wide file access is enabled.':''} File contents and test output go to the selected model.</p>
       <p>${cfg.guard==='locked'?'Tools are locked. Unlock them in Tools & context to connect.':cfg.guard==='auto'?(cfg.review_edits?'Code asks before edits. Other actions run automatically.':'Guardrails are off. Edits and checks run automatically.'):cfg.guard==='readonly'?'The read-only guardrail blocks changes.':'Automata will ask before each tool call.'}</p>
-      ${cfg.shell?`<p>${cfg.commands.trim()?'Listed commands':'Any command'} can run as your user and change files outside this folder.</p><pre>${esc(cfg.commands)}</pre>`:''}
+      ${cfg.shell?`<p>${cfg.commands.trim()&&!cfg.terminal?'Listed commands':'Any command'} can run as your user and change files outside this folder.</p>${cfg.terminal?'':`<pre>${esc(cfg.commands)}</pre>`}`:''}
       <button type="button" class="textlink" data-act="context">Tools &amp; context</button>`, 'Connect', async()=>{
         if(cfg.guard==='locked')return openSettings('workspace');
         const folder=$('code-folder').value.trim(),files=$('code-access').value;

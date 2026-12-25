@@ -19,6 +19,32 @@ CREATE TABLE IF NOT EXISTS courses(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, data TEXT NOT NULL,
   revision INTEGER NOT NULL, updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS learn_events(
+  id TEXT PRIMARY KEY, course TEXT REFERENCES courses(id) ON DELETE CASCADE,
+  key TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, date TEXT NOT NULL,
+  start TEXT NOT NULL DEFAULT '', finish TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL DEFAULT '', at REAL NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0, reminded TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS learn_news(
+  id TEXT PRIMARY KEY, course TEXT REFERENCES courses(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '', at REAL NOT NULL DEFAULT 0, digest TEXT NOT NULL DEFAULT '',
+  found REAL NOT NULL, seen INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS learn_mail(
+  id TEXT PRIMARY KEY, connector TEXT NOT NULL, sender TEXT NOT NULL, title TEXT NOT NULL,
+  summary TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', sort TEXT NOT NULL, model INTEGER NOT NULL DEFAULT 0,
+  moved INTEGER NOT NULL DEFAULT 0, deadline TEXT NOT NULL DEFAULT '', start TEXT NOT NULL DEFAULT '',
+  quote TEXT NOT NULL DEFAULT '', url TEXT NOT NULL DEFAULT '', warning TEXT NOT NULL DEFAULT '',
+  at REAL NOT NULL, found REAL NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS learn_chat(
+  id TEXT PRIMARY KEY, course TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+  changes TEXT NOT NULL DEFAULT '[]', undo TEXT NOT NULL DEFAULT '', at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS materials(
   id TEXT PRIMARY KEY, course TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   name TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, scanned INTEGER NOT NULL
@@ -202,6 +228,8 @@ DEFAULT_PERSONA = (
 
 DEFAULT_SETTINGS = {
     "workspace": {},
+    "connectors": [],          # MCP programs and the tools they offered when added (core/connectors.py)
+    "learn_sources": {},       # Drive folders, checks and notifications (core/study_plan.py)
     "swarm": {},
     "roles": {},
     "default_profile": None,

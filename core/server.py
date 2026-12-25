@@ -24,7 +24,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import site_sessions, extensions, model_manager, library, analysis, coding, grounding, lab, memory, papers, pdf, roles, providers, quality, research, samples, swarm, verification, workspace, learn, user_profile
+from . import background, site_sessions, connectors, course_folder, course_import, inbox, learn_chat, study_plan, extensions, model_manager, library, analysis, coding, grounding, lab, memory, papers, pdf, roles, providers, quality, research, samples, swarm, verification, workspace, learn, user_profile
 from .store import DEFAULT_PERSONA, EditReused, Store, new_id, now
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -100,8 +100,11 @@ class Generation:
         self.continued = 0  # times the reply was continued after reaching the output limit
         self.check_history = None
         self.check_system = None
+        self.read_connected = False  # a connected (MCP) tool returned data in this reply
         self.specialist = False
         self.small = False  # a model of about 4B parameters or fewer: short prompt, no extra passes
+        self.mode = "auto"  # answer quality for this reply: fast, auto or thorough
+        self.certificate = None  # set once the answer states the result of a passing certificate
         self.swarm_request = None
         self.swarm = self.swarm_notes = None
         self.research = False  # deep research: plan, search, read, then write a cited report
@@ -144,7 +147,13 @@ class Generation:
             self.cond.notify_all()
 
     def approve(self, request):
-        if self.config["guard"] == "auto" and request["tool"] != "fill" and not (self.config["review_edits"] and (getattr(self, "coding", False) or self.config.get("computer"))
+        # Mail and course pages are written by other people. Once a reply has read them, text in them
+        # could try to steer the model, so sending data out or changing files needs the user's yes.
+        careful = (self.config.get("connector_guard", True) and getattr(self, "read_connected", False)
+                   and (request["tool"] in connectors.RISKY or request.get("read_only") is False))
+        if careful and self.config["guard"] == "auto":
+            request = {**request, "notice": "This reply has read data from a connector. Check that you want this action."}
+        if self.config["guard"] == "auto" and not careful and request["tool"] != "fill" and not request.get("confirm") and not (self.config["review_edits"] and (getattr(self, "coding", False) or self.config.get("computer"))
                                                    and request["tool"] in ("edit", "create")):
             return not self.cancel.is_set()
         with self.cond:
@@ -205,7 +214,7 @@ class Generation:
                 # Review passes, swarms and search planning are extra model calls a small model handles
                 # badly: it rewrites good drafts into hedging and loses the thread. One clean answer.
                 mode = "fast"
-            if history and re.match(r"(?i)^/(session|fill)\s+", history[-1]["content"].strip()):
+            if history and re.match(r"(?i)^/(session|fill|use)\s+", history[-1]["content"].strip()):
                 self.research = False
                 self.swarm_request = False
                 mode = "fast"
@@ -228,6 +237,7 @@ class Generation:
                 if self.swarm_request or (cfg["adaptive"] and (
                         self.specialist or quality.needs_thorough(history[-1]["content"]))):
                     self.swarm = cfg
+            self.mode = mode
             if mode == "thorough" and not options.get("effort") and settings.get("show_thinking"):
                 options["effort"] = "high"
             options["thinking"] = settings.get("show_thinking", True)
@@ -236,7 +246,7 @@ class Generation:
             options["meter"] = self.meter
             mode_key = "code" if self.coding else "workspace"
             if (self.local and settings.get("roles") and history and not self.test_only
-                    and not re.match(r"(?i)^/(session|fill)\s+", history[-1]["content"].strip())):
+                    and not re.match(r"(?i)^/(session|fill|use)\s+", history[-1]["content"].strip())):
                 task = "\n".join(m["role"] + ": " + m["content"] for m in history[-4:]
                                  if m["role"] in ("user", "assistant"))
                 system = roles.prepare(store, mode_key, self.profile, system, task,
@@ -298,7 +308,7 @@ class Generation:
             note = quality.revise(self, self.check_system or system, self.check_history, options, mode, question)
             if note:
                 comments.append(note)
-        if not self.cancel.is_set() and not self.coding:
+        if not self.cancel.is_set() and not self.coding and not self.certificate:
             checked = verification.chat_checks(self, question, mode)
             if checked:
                 comments.append(checked)
@@ -539,6 +549,9 @@ class App:
         self.google = library.Google(self.data_dir)
         self.lock = threading.RLock()
         self.sessions = site_sessions.Sessions(data_dir)
+        self.connectors = connectors.Connectors()
+        self.watcher = study_plan.Watcher(self.courses, self.connectors, self.bump)
+        self.assistant = learn_chat.Assistant(self)
         self.model_manager = model_manager.Manager()
         self.shares = {}
         self.queues = {}
@@ -547,6 +560,7 @@ class App:
         self.changed = threading.Condition()
         self.analyzer = Analyzer(self)
         self.local_server = None
+        self.open_lock = None
         self.remote_server = None
         self.remote_error = None
 
@@ -565,7 +579,9 @@ class App:
     def start(self, host="127.0.0.1"):
         self.local_server = make_server(self, host, self.port, remote=False)
         self.port = self.local_server.server_address[1]
+        self.open_lock = background.app_lock(self.data_dir)
         self.analyzer.start()
+        self.watcher.thread.start()
         if self.store.settings().get("remote_enabled"):
             self.start_remote()
         threading.Thread(target=self.local_server.serve_forever, daemon=True, name="http").start()
@@ -598,10 +614,14 @@ class App:
             self.analyzer.cond.notify_all()
         for g in list(self.generations.values()):
             g.cancel.set()
+        self.watcher.stop.set()
+        self.connectors.close()
         self.stop_remote()
         if self.local_server:
             self.local_server.shutdown()
             self.local_server.server_close()
+        if self.open_lock:
+            self.open_lock.close()
         # Callers may close the store as soon as shutdown returns. Let an in-flight
         # refresh finish, without hanging exit on an unresponsive model server.
         worker = self.analyzer.thread
@@ -666,6 +686,7 @@ class App:
             out["swarm"] = {**swarm.DEFAULTS, **s["swarm"]}
             out["memory"] = {**memory.view(self.store), "profile": user_profile.view(self.store)}
             out["extensions"] = extensions.view(self.store)
+            out["connectors"] = connectors.view(self.store)
             out["workspace"] = workspace.config(s)
             token = self.store.remote_token()
             urls = [f"http://{ip}:{self.remote_port()}" for ip in lan_addresses()]
@@ -1241,7 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
             approval_sent = None
             def can_review():
                 return gen.pending and self.trusted() and (self.is_local() or
-                    gen.pending["request"]["tool"] not in ("inspect","session","fill"))
+                    gen.pending["request"]["tool"] not in ("inspect","session","fill","site"))
             while True:
                 with gen.cond:
                     gen.cond.wait_for(lambda: len(gen.text) > sent or len(gen.thinking) > sent_t or gen.done
@@ -1376,6 +1397,7 @@ def get_state(h):
         folder = coding.project(cfg)
         tasks = store._rows("SELECT chat_id,goal,steps FROM code_tasks WHERE folder=?", (folder,))
         state["lab_chats"] = [r["chat_id"] for r in store._rows("SELECT DISTINCT chat_id FROM lab_history")]
+        state["learn_unread"] = study_plan.unread(store)
         state["swarm_auto"] = bool(settings["swarm"].get("adaptive"))
         state["code"] = dict(folder=folder, computer=cfg["computer"], web=cfg["web"], guard=cfg["guard"], files=cfg["files"],
                              shell=cfg["shell"], review_edits=cfg["review_edits"], verify=cfg["verify"], tasks={t["chat_id"]: dict(goal=t["goal"], steps=json.loads(t["steps"])) for t in tasks})
@@ -2549,6 +2571,110 @@ def learn_course(h, cid=None):
         raise HTTPError(400, "Invalid course item or unreadable document.")
 
 
+@route("POST", "/api/learn/([0-9a-f]+)/lms")
+def learn_import(h, cid):
+    local_only(h)  # connectors are programs on this PC
+    try:
+        return course_import.handle(h.app.courses, h.app.connectors, cid, h.body())
+    except (ValueError, providers.ProviderError) as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+def learn_plan(h):
+    """What Learn's home page and calendar show."""
+    store, local = h.app.store, h.is_local()
+    cfg = study_plan.config(store)
+    google = bool(h.app.connectors.sources(store, "calendar_sync"))
+    return dict(events=study_plan.events(store), news=study_plan.news(store), check=h.app.watcher.status(),
+                mail=inbox.view(h.app.connectors, store, local),
+                folder={**course_folder.view(store, cfg["folder"]), "busy": h.app.watcher.foldering, "problem": h.app.watcher.folder_problem} if local else {},
+                settings={**cfg, "google": google} if local else {}, sources=len(h.app.connectors.sources(store)))
+
+
+@route("GET", "/api/learn/plan")
+def get_learn_plan(h):
+    modes_only(h)
+    return learn_plan(h)
+
+
+@route("POST", "/api/learn/plan")
+def change_learn_plan(h):
+    modes_only(h)
+    data, store = h.body(), h.app.store
+    action = data.get("action")
+    if action in ("settings", "drive", "check", "create", "folder-file"):
+        local_only(h)
+    try:
+        if action == "settings":
+            study_plan.configure(store, data)
+            if data.get("mail"):
+                h.app.watcher.start_mail()
+            if data.get("folder"):
+                h.app.watcher.start_folder()
+            if data.get("google_calendar"):
+                study_plan.push_calendar(h.app.connectors, store)
+        elif action == "drive":
+            study_plan.add_drive(h.app.connectors, store, data.get("url"))
+        elif action == "check":
+            h.app.watcher.start_folder()
+            h.app.watcher.check()
+        elif action == "folder-file":
+            course_folder.assign(h.app.courses, study_plan.config(store)["folder"], str(data.get("path") or ""),
+                                 str(data.get("course") or ""), study_plan.route(store))
+            h.app.bump()
+        elif action == "create":
+            profile = store.profile(data["profile"]) if isinstance(data.get("profile"), str) and data["profile"] else study_plan.route(store)
+            course = study_plan.create(h.app.courses, h.app.connectors, _str(data, "name", 140, required=True).strip(), profile,
+                                       data.get("build") is not False, True, data.get("course") or None, h.app.bump)
+            return {"id": course["id"]}
+        elif action == "event":
+            study_plan.edit_event(store, data, data.get("course") or None)
+            h.app.assistant.sync_calendar()
+        elif action == "remove-event":
+            study_plan.hide_event(store, data.get("id"))
+            h.app.assistant.sync_calendar()
+        elif action == "seen":
+            study_plan.mark_seen(store)
+            h.app.bump()
+        elif action == "mail":
+            inbox.move(store, data.get("id"), data.get("to"))
+            h.app.assistant.sync_calendar()
+            h.app.bump()
+        else:
+            raise ValueError("Unknown action.")
+    except (ValueError, providers.ProviderError) as exc:
+        if action == "settings" and data.get("google_calendar"):
+            study_plan.configure(store, {"google_calendar": False})
+        raise HTTPError(400, str(exc)) from None
+    return learn_plan(h)
+
+
+@route("GET", "/api/learn/calendar.ics")
+def learn_calendar_file(h):
+    modes_only(h)
+    body = study_plan.ics(h.app.store)
+    h.send_response(200)
+    h.send_header("Content-Type", "text/calendar; charset=utf-8")
+    h.send_header("Content-Disposition", 'attachment; filename="automata-exams.ics"')
+    h.send_header("Cache-Control", "no-store")
+    h.send_header("Content-Length", str(len(body)))
+    h.end_headers()
+    h.wfile.write(body)
+
+
+@route("GET", "/api/learn/(home|[0-9a-f]+)/chat")
+@route("POST", "/api/learn/(home|[0-9a-f]+)/chat")
+def learn_assistant(h, cid):
+    modes_only(h)
+    cid = "" if cid == "home" else cid
+    try:
+        if h.command == "GET":
+            return h.app.assistant.view(cid)
+        return h.app.assistant.handle(cid, h.body(), h.is_local())
+    except (ValueError, providers.ProviderError) as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
 @route("GET", "/api/learn/([0-9a-f]+)/source/([0-9a-f]+)")
 def learn_source(h, cid, mid):
     modes_only(h)
@@ -2650,14 +2776,18 @@ def chat_stats(store, cid, chat, local):
         persona = settings.get("persona") or analysis.DEFAULT_PERSONA
         private = bool(chat["stay_local"] or ctx.get("derived"))
         tools = workspace.capabilities(cfg, private)
+        missing = workspace.unavailable(cfg, private) if local else {}
         if not local:
             tools = {k: v for k, v in tools.items() if k in ("search", "web")}
+        elif not task:
+            connected, blocked = connectors.Connectors.available(store, cfg, private, trusted)
+            tools.update(connected)
+            missing.update(blocked)
         size = lambda text: max(0, workspace.estimate(text, []) - 1)  # noqa: E731
         injected = max(0, size(ctx["system"]) - size(persona))
         parts = [
             ("conversation", "Conversation", max(0, info["used"] - size(system))),
-            ("tools", "Tool instructions", size(workspace.instructions(cfg, tools, workspace.unavailable(cfg, private)
-                                                                      if local else {}))),
+            ("tools", "Tool instructions", size(workspace.instructions(cfg, tools, missing))),
             ("context", "Memory, notepad and links", injected),
             ("system", "System prompt", max(0, size(system) - injected)),
         ]
@@ -2714,7 +2844,7 @@ def approve(h):
     gen = h.app.generations.get(data.get("chat"))
     if gen:
         with gen.cond:
-            if gen.pending and gen.pending["request"]["tool"] in ("inspect","session","fill"):
+            if gen.pending and gen.pending["request"]["tool"] in ("inspect","session","fill","site"):
                 local_only(h)
             if gen.pending and gen.pending["id"] == data.get("id") and gen.decision is None:
                 gen.decision = data.get("allow") is True
@@ -2769,6 +2899,15 @@ def manage_extensions(h):
     try:
         return {"items": extensions.view(h.app.store) if data.get("action") == "list"
                 else extensions.change(h.app.store, data)}
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("POST", "/api/connectors")
+def manage_connectors(h):
+    local_only(h)
+    try:
+        return {"items": h.app.connectors.change(h.app.store, h.body())}
     except ValueError as exc:
         raise HTTPError(400, str(exc)) from None
 

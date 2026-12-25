@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -437,6 +438,12 @@ class AutomataTest(Base):
         self.assertTrue(st["modes"])
         self.assertFalse(st["on_pc"])
         self.assertIn("lab_chats", st)
+        # Learn's calendar and assistant work there; accounts, folders and checks stay on the PC.
+        for action in ("settings", "drive", "check", "create"):
+            self.assertEqual(paired.post("/api/learn/plan", {"action": action, "name": "X"})[0], 403)
+        s, plan = paired.get("/api/learn/plan")
+        self.assertEqual((s, plan["settings"]), (200, {}))
+        self.assertEqual(paired.get("/api/learn/home/chat")[0], 200)
         self.assertTrue(sv["remote"]["modes"])
         s, r = paired.get("/api/learn")
         self.assertEqual(s, 200, r)
@@ -907,6 +914,31 @@ class UnitTest(unittest.TestCase):
         self.assertEqual(providers.parse_json('noise {"a": "}"} tail'), {"a": "}"})
         with self.assertRaises(ValueError):
             providers.parse_json("no json here")
+
+    def test_parse_json_with_latex_the_model_did_not_escape(self):
+        got = providers.parse_json(r'{"a": "$\alpha + \frac{1}{2} \times \{x\}$", "b": "one\ntwo \"q\" \u00e9 C:\\new"}')
+        self.assertEqual(got, {"a": r"$\alpha + \frac{1}{2} \times \{x\}$", "b": 'one\ntwo "q" é C:\\new'})
+        self.assertEqual(providers.parse_json(r'{"a": "if $x \neq \nu$", "b": "x = 1\neq = 2"}'),
+                         {"a": r"if $x \neq \nu$", "b": "x = 1\neq = 2"})
+        # Replies that were right already stay as they are.
+        fine = {"a": r"$\alpha \frac{1}{2} \neq \nu$", "b": "line\nnext\ttab", "c": "```python\nprint('{')\n```"}
+        self.assertEqual(providers.parse_json(json.dumps(fine)), fine)
+        self.assertEqual(providers.parse_json("Here:\n```json\n" + json.dumps(dict(a=1, b="x")) + "\n```"), dict(a=1, b="x"))
+
+    def test_parse_json_never_takes_a_piece_for_the_whole(self):
+        cut = '{"problems": [{"kind": "a", "question": "ok"}, {"kind": "b", "ques'
+        with self.assertRaises(ValueError):
+            providers.parse_json(cut, ("problems", "cards"))
+        wrapped = '{"result": {"problems": [], "cards": []}}'
+        self.assertEqual(providers.parse_json(wrapped, ("problems", "cards")), dict(problems=[], cards=[]))
+
+    def test_an_unreadable_reply_is_asked_for_again(self):
+        schema = dict(type="object", properties=dict(problems={}))
+        replies = iter(['{"problems": [{"kind": "a"}, {"kind"', '{"problems": [1]}'])
+        call = lambda *a: next(replies)
+        with patch.dict(providers._IMPL, openai=(None, call, None)):
+            got = providers.complete_json(dict(kind="openai", model="m", base_url="http://127.0.0.1:9/v1"), "s", "p", schema)
+        self.assertEqual(got, dict(problems=[1]))
 
     def test_validate_drops_bad_sources(self):
         msgs = [{"id": "x1", "created_at": 1, "seq": 1}, {"id": "x2", "created_at": 2, "seq": 2}]

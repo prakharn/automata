@@ -207,3 +207,11 @@
 .plan-updates>div{padding:10px 0;border-bottom:1px solid var(--hair)}
 .plan-updates p{margin:2px 0 0}
 .plan-updates .study-note{margin:4px 0 0;font-size:13px}
+.lms-import{margin-top:22px;border-top:1px solid var(--hair);padding-top:6px}
+.lms-import h2{margin-bottom:12px}
+.lms-import h3{margin:16px 0 4px;font-size:14px}
+.lms-files{max-height:420px;overflow-y:auto;margin:12px 0;border-block:1px solid var(--hair)}
+.lms-files label{display:flex;gap:10px;align-items:flex-start;padding:7px 0;margin:0;overflow-wrap:anywhere}
+.lms-files span{min-width:0}
+.lms-files small{display:block;color:var(--muted);font:12px/1.6 var(--mono)}
+.lms-news{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border:1px solid var(--hair);background:var(--soft);padding:10px 14px;margin:14px 0;border-radius:4px}

@@ -26,7 +26,34 @@ const Managers = (() => {
       ${items.length?`<input id="manager-search" class="input" type="search" placeholder="Search installed ${label}s" aria-label="Filter installed items">`:''}
       ${items.map(x=>`<article class="manager-item" data-entry="${x.id}"><strong>${skill?'@':''}${esc(x.name)}</strong> · ${x.enabled?'Enabled':'Disabled'}
         <small>${esc(x.description)} ${skill?esc(x.keywords||'Manual only')+' · '+(x.cloud?'All routes':'Trusted local only'):''}</small>
-        <div class="manager-actions">${button('toggle',x.enabled?'Disable':'Enable',x.id)}${button('edit','Edit',x.id)}${button('export','Export',x.id)}${button('delete','Remove',x.id)}</div></article>`).join('')}`;
+        <div class="manager-actions">${button('toggle',x.enabled?'Disable':'Enable',x.id)}${button('edit','Edit',x.id)}${button('export','Export',x.id)}${button('delete','Remove',x.id)}</div></article>`).join('')}
+      ${skill?'':connectors()}`;
+  }
+  function connectors(){
+    const rows=S.settings.connectors;
+    if(!rows)return '';
+    const flag=(x,key,label)=>`<label class="switch"><input type="checkbox" data-connector-flag="${key}" data-key="${esc(x.id)}" ${x[key]?'checked':''}>${label}</label>`;
+    return `<h3 class="section-title">Connectors</h3>
+      <p class="muted">Connect a program on this PC that speaks MCP (Model Context Protocol) and its tools become available in PC chats. It runs as your user, so add only programs you trust. Your guardrail mode applies. Stay local, Code and phone chats can't use connectors.</p>
+      ${rows.map(x=>`<article class="manager-item"><strong>${esc(x.name)}</strong> · ${plural(x.tools.length,'tool')}
+        <small><code>${esc(x.command)}</code></small>
+        <details><summary>Tools</summary>${x.tools.map(t=>`<small><code>${esc(t.name)}</code> ${esc(t.description)}${t.read_only?' · Read only':''}</small>`).join('')}</details>
+        ${flag(x,'enabled','Enabled')}
+        ${flag(x,'cloud','Allow on cloud and untrusted routes · tool results go to that provider')}
+        <div class="manager-actions">${button('connector-refresh','Refresh tools',x.id)}${button('connector-delete','Remove',x.id)}</div></article>`).join('')}
+      <form id="connector-form" class="manager-item">
+        <label class="field">Name<input class="input" name="name" required maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*" placeholder="college"></label>
+        <label class="field">Command<input class="input" name="command" required maxlength="1000" spellcheck="false" placeholder="python3 ~/my-connector/server.py"></label>
+        <div class="manager-actions"><button class="btn hot">Connect</button><span id="connector-note" class="muted" role="status"></span></div></form>`;
+  }
+  async function connect(payload,note=''){
+    const status=$('connector-note');
+    if(status)status.textContent=note;
+    try{
+      const {items}=await POST('/api/connectors',payload);
+      if(S.settings)S.settings.connectors=items;
+      if(S.dialog==='settings'&&S.settingsTab==='addons')renderSettings();
+    }finally{if(status)status.textContent='';}
   }
   function editor(x={}){
     const skill=S.settingsTab==='skills';
@@ -59,6 +86,11 @@ const Managers = (() => {
   }
   document.addEventListener('change',async e=>{
     const t=e.target;
+    if(t.dataset.connectorFlag){
+      const value=t.checked;
+      connect({action:t.dataset.connectorFlag,id:t.dataset.key,value}).catch(err=>{t.checked=!value;fail(err);});
+      return;
+    }
     if(t.dataset.builtin){
       if(t.dataset.builtin==='hold'&&!t.checked&&!Tray.close()){t.checked=true;return;}
       localStorage.setItem('automata.addon.'+t.dataset.builtin,t.checked?'on':'off');
@@ -77,6 +109,13 @@ const Managers = (() => {
   });
   document.addEventListener('submit',e=>{
     const f=e.target;
+    if(f.id==='connector-form'){
+      e.preventDefault();
+      const go=f.querySelector('.hot');
+      go.disabled=true;
+      connect({...Object.fromEntries(new FormData(f)),action:'add'},'Starting the program…').then(()=>toast('Connected.')).catch(fail).finally(()=>{go.disabled=false;});
+      return;
+    }
     if(f.id!=='extension-form')return;
     e.preventDefault();
     const fields=Object.fromEntries(new FormData(f));
@@ -143,6 +182,8 @@ const Managers = (() => {
         if($('memory-search')){$('memory-search').value=q;$('memory-filter').value=mode;filterMemory();}
         return;
       }
+      if(action==='connector-refresh'){await connect({action:'refresh',id},'Reading tools…');toast('Tools refreshed.');return;}
+      if(action==='connector-delete'){if(confirm('Remove this connector?'))await connect({action:'delete',id});return;}
       const x=entries().find(i=>i.id===id);
       if(action==='new')editor({enabled:true});
       if(action==='cancel')$('manager-editor').replaceChildren();

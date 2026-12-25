@@ -447,7 +447,7 @@ class _Layout:
         self.ops.append(f"0.7 w {path} S" if hollow else f"{path} f")
 
     def hairline(self, y, x1=MARGIN_X, x2=MARGIN_X + WIDTH):
-        """The app's .hairline: two rules with a diamond at each end."""
+        """Two rules with a diamond at each end."""
         self.line(x1 + 3, y + 2, x2 - 3, y + 2, self.k.HAIR, .5)
         self.line(x1 + 3, y - 2, x2 - 3, y - 2, self.k.HAIR, .5)
         self.diamond(x1 + 1.5, y, 3.2, self.k.INK)

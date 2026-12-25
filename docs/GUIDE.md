@@ -87,6 +87,73 @@ DOCX and PPTX extraction uses paragraph text. Paste any missing formulas or diag
 Enter assessment scope and select a model route. Generation sends course text to that route.
 Large courses are indexed in sections. Study data and extracted text live in the local SQLite
 database, separate from chat JSON exports. Back up the database to preserve courses.
+
+**Let Learn find the material.** With a connector that offers course files (see Connectors below),
+type a course name or code on Learn's home page and choose **Find my material**, or tell the assistant
+"make a course for Topology". Learn searches your LMS, Classroom, mail and the Drive folders you added
+under **Drive folders and checks**, imports what matches, reads the exam dates and builds the map.
+Course names, codes and initials ("OOP") all work. Notices, mark lists and files that are already
+there are left out.
+
+**Linked sources** in Materials lists what a course is connected to. **Files** shows everything in a
+source so you can pick by hand, **Pick a course** and the Drive link box add one, and **Look for more**
+searches again.
+
+**Calendar.** Exam dates come from handouts, posts, mail and LMS due dates. Plainly worded dates are
+read on this PC without a model. A model reads the rest, and a date counts only if the text it quotes
+really says it. Click a date to see that quote, change it or remove it; checks never overwrite a date
+you changed. **Download .ics** opens in any calendar app, and **Copy exam dates to Google Calendar**
+keeps a calendar named "Automata exams" up to date. Check important dates yourself.
+
+**Updates.** While Automata is open it checks every 6 hours (you can change this) for new posts, mail,
+files and moved dates. You get a desktop notification, a count on the Learn button and a list on
+Learn's home page, plus a reminder a week and a day before each exam. New files are only listed unless
+you turn on **Add new files to my courses by themselves**. Posts and mail go to a cloud model only if
+you allowed that for the connector.
+
+**Important mail.** Turn it on at the top of Learn's home page (it needs a connector that reads mail).
+Every check then sorts new inbox mail into **needs action**, **good to know** and **ignored**, starting
+with the last two weeks. Deadlines of mail that needs action go on the calendar, and only that mail
+sends a notification. Automata only reads: it never sends, deletes or marks mail, and it keeps a
+summary, not the text. **Done**, **No action needed** and the buttons under the other headings correct
+it, and later sorting takes your corrections into account.
+
+Your model for checks does the sorting if it may read mail: a trusted local route always, a cloud
+route only when you allowed that for the connector, because the text then goes to its provider.
+Otherwise, or when the model fails, simple rules on this PC do it and the model has another go at the
+next check. A deadline counts only if the mail's own words say it. Mail that speaks for your college
+but was sent from another domain gets a warning and is never listed as needing action. Sorting makes
+mistakes, so still look through your inbox.
+
+**Watched folder.** On Learn's home page, open **Watched folder**, enter a folder such as
+`~/Downloads/h4u` and choose **Watch folder** (it's made if it doesn't exist). Papers, handouts and notes
+you save there join the right course within about a minute. The course comes from its code or name in the
+file name (`CSF211_midsem_2024.pdf`), then the subfolder, then a course code near the top of the text. Files
+that fit no course, or several, are listed there with a menu to choose one or leave them out; if you make
+the missing course later, its waiting files join by themselves. The files themselves are never moved or
+changed, a file saved again replaces its older version, and text that's already in the course isn't added
+twice. Choosing a file's type (past paper, handout, notes) uses a model only when it runs on this PC;
+otherwise it goes by names. After new files arrive, rebuild the course map to include them.
+
+**Checks while Automata is closed (Linux).** `python3 automata.py --check` gives due reminders, runs a
+check if one is due, and exits. It does nothing while Automata is open. Start it from an hourly timer;
+how often courses are really checked is still the setting above. With systemd, put an
+`automata-check.service` and `automata-check.timer` in `~/.config/systemd/user/`, then use:
+
+```bash
+systemctl --user list-timers automata-check.timer          # when it runs next
+journalctl --user -u automata-check.service -n 20          # what it did
+systemctl --user disable --now automata-check.timer        # turn it off
+```
+
+If a text needs a model to read its dates and the model isn't running, it is kept for the next check.
+
+**Ask AI** is on every Learn page and knows what you are looking at. Ask it to explain something, or
+to change topics, cards, problems, assessments, sources or dates. Each change is listed under its
+reply, and **Undo** reverts the latest one without touching reviews or answers you gave since. Very
+small local models (around 3B) can answer but often fail at making changes. On a phone the assistant
+and calendar work, but searching sources needs the PC.
+
 Learn reads the course's assessments from the evaluation scheme in the handout (for example
 Midsem, Finals and a lab exam); without one it uses Quiz, Midsem and Finals. If the plan changes,
 describe it under Assessments in Materials ("Quiz 2 is cancelled") and Apply change: the model
@@ -115,6 +182,29 @@ outside the project. File contents and tool results go to the selected model. St
 disables external web requests and host commands. Web reads use curl and PDF extraction
 uses pdftotext.
 
+**Full terminal.** Tick **Full terminal** to let Clanker run any bash command (PowerShell on
+Windows) in any folder: pipes, scripts, moving and copying files, installing programs. The
+command list doesn't apply to it. It is off until you turn it on. A command can run for up to
+ten minutes, and Stop ends it. For `sudo`, a window on this PC shows the command and asks for
+your password. The password goes straight to `sudo`; the model never sees it. Cancel the window
+to refuse. On Linux this needs zenity, kdialog, rofi or an ssh-askpass program. Variables whose
+names look like keys, tokens or passwords are removed before a command runs. With guardrails
+**Off**, everything except the sudo password happens without asking, including deleting files.
+Choose **Ask before each action** to see each command first. Stay-local chats, **Read only**,
+**Block tools** and requests from a phone can't use it.
+
+**Long files.** Clanker sees a whole file or attachment when it fits in the model's context
+window. For a longer one it gets as much as there is room for and can:
+
+- search it, with every match shown next to its page or line number;
+- open exact pages (`40-45`) or lines (`200-450`);
+- read all of it for a question. Automata goes through the file piece by piece with the same
+  model, collects notes with page or line numbers, and answers from those. The reply shows
+  "Reading the whole file · 3 of 12". This makes one model request per piece, up to 60, so it
+  takes longer and uses more of a paid model.
+
+Files on disk can be text, code, PDF, Word or PowerPoint, up to 100 MB.
+
 **Reading PDFs on the web.** The web tool reads PDF links (papers, manuals, reports) as well
 as pages, up to 30 MB. The text comes with `[p. N]` page marks and in parts, so Clanker can
 jump to a section with `find`. Scanned PDFs have no text layer; download them and attach them
@@ -129,6 +219,47 @@ reachable only from this PC or a paired phone. The PDFs use the standard Helveti
 Courier fonts, which cover Western European languages; other scripts and emoji show as `?`,
 and Clanker is told when that happens. The tool needs no approval: it only writes new files
 into Automata's own data folder.
+
+**Connectors (MCP).** Connect a program on this PC that speaks the Model Context Protocol under
+**Settings → Add-ons → Connectors**. Enter a name and the command that starts it, such as
+`python3 ~/my-connector/server.py`. Its tools appear in PC chats as `name.tool`.
+Automata keeps the tool list from when you connected; use **Refresh tools** after updating the
+program. The guardrail mode applies: Off runs tools without asking, Ask shows each call first,
+Read only offers only tools the program marks as read-only, and Block tools turns them off. Stay
+local, Code and phone chats can't use connectors. They work with trusted local models unless you
+allow cloud routes for that connector, which sends tool results to that provider. A connector
+runs as your user with your file access, so add only programs you trust. It doesn't get
+Automata's environment variables; to pass one, start the command with `env NAME=value`.
+
+Connector data such as mail is written by other people and could contain text meant to steer the
+model. Once a reply has read any, Automata asks before that reply goes online, runs a command,
+changes a file or uses a connector tool that isn't marked read-only, even with guardrails Off. To
+turn this off, clear **Ask before risky actions after reading connector data** under **Settings →
+Tools & context → Guardrails**.
+
+**Signed-in sites that need an open window.** Some sites, such as PeopleSoft student portals, end
+the session when their window closes. Open the site under **Settings → Tools & context → Website
+sessions**, sign in, go to the page you want and leave the window open. Then use the bare address,
+such as `/session https://portal.example.edu/ list my classes`: Automata reads the page you have
+open, including its frames. A longer address opens that page instead.
+
+**Let Automata use a website.** In a PC Workspace chat, type `/use https://example.org` and what you
+want, such as `/use https://example.org find the 2025 opening hours`. Automata opens the site in a
+Chromium window you can watch, then reads pages, presses links and buttons, searches and scrolls,
+up to 25 steps per request (12 with small models). Once a site has been opened, its name is enough:
+`/use example …`. A name or bare address carries on from the page that window shows. It needs web and
+browser access, a chat that isn't set to Stay local, and page text goes to the selected model.
+
+- **Signing in is yours.** When a site wants a sign-in, Automata stops. Sign in in that window, then
+  ask again. Passwords, codes and card fields are never read or filled.
+- **It asks first**, even with guardrails Off, before sending a form, filling a field that isn't a
+  search box, or pressing something that looks like it changes something, such as Submit, Save, Share,
+  Delete or Accept. This goes by the button's label and form, so keep an eye on the window. With
+  guardrails on Read only it refuses those steps.
+- **It stays on that site.** Links elsewhere come back as addresses for you.
+- **PDFs** that open are read, and a copy is linked in the reply, three per request at most.
+- **It respects the site's rules.** Automata reads robots.txt first and won't browse sites that turn AI
+  tools away. If a bot check appears it stops, and you can carry on yourself in the window.
 
 **Private search.** With no search server set, the search tool asks DuckDuckGo, then
 Wikipedia. For your own SearXNG, run `docker compose up -d` in the `searxng/` folder and set

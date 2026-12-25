@@ -1,4 +1,4 @@
-"""Start Automata: python automata.py [--port 8785] [--data DIR] [--no-browser | --chromium | --software]"""
+"""Start Automata: python automata.py [--port 8785] [--data DIR] [--no-browser | --chromium | --software | --check]"""
 from __future__ import annotations
 
 import argparse
@@ -76,9 +76,15 @@ def main(argv=None):
     browser.add_argument("--chromium", action="store_true", help="open Chromium instead of the system browser")
     browser.add_argument("--software", action="store_true",
                          help="use a separate Chromium profile with software rendering")
+    browser.add_argument("--check", action="store_true",
+                         help="run Learn's reminders and checks once if they are due, then exit (for a timer)")
     args = parser.parse_args(argv)
 
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    if args.check:
+        from core import background
+        print(background.run(os.path.abspath(args.data)))
+        return 0
     from core.server import App
 
     app = App(os.path.abspath(args.data), args.port)

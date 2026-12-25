@@ -945,6 +945,16 @@ kbd{font:11.5px var(--mono);padding:2px 7px;border:1px solid var(--rule);border-
 .memory-editor .row,.memory-entry .row{flex-wrap:wrap;gap:14px}
 .memory-editor [data-act="memclear"]{margin-left:auto}
 
+/* The notepad and stats stay beside the chat while it scrolls; a tall column scrolls on its own. */
+@media(min-width:705px){
+  .layout>.aside{--stay:calc(var(--head) + var(--over,0px) + 80px);position:sticky;top:var(--stay);align-self:start;align-content:start;
+    max-height:calc(100dvh - var(--stay) - clamp(50px,3vw,80px));overflow-y:auto;scrollbar-width:thin;overscroll-behavior:auto}
+  .layout:not(.has-facts):not(.linked):not(.one):not(.has-outline){grid-template-areas:"article aside";grid-template-rows:auto}
+}
+@media(min-width:705px) and (max-width:990px){.layout>.aside{--over:var(--dock,0px)}}
+@media(min-width:705px) and (max-width:1270px){.layout.linked>.aside{position:static;max-height:none;overflow:visible}}
+@media(min-width:705px) and (max-width:1679px){.layout.has-outline:not(.one){grid-template-areas:"article aside";grid-template-rows:auto}}
+
 /* Chat stats panel (stats.js) */
 .notetoggle.statstoggle{margin-left:0}
 .statsbox{display:grid;gap:12px;align-content:start}
@@ -977,3 +987,11 @@ kbd{font:11.5px var(--mono);padding:2px 7px;border:1px solid var(--rule);border-
 .role-row label{font-size:13px;min-width:0}
 .role-row select.input{margin-top:6px;width:100%;display:block}
 @media(max-width:640px){.role-row{grid-template-columns:minmax(0,1fr)}}
+
+/* Composer buttons: every icon and label on one centre line. */
+.composer-bar .tool{align-items:center;justify-content:center;gap:6px}
+.composer-bar .tool[data-manage]{display:inline-flex;flex:none;min-height:32px;padding:5px}
+/* On a phone the row has room for the Voice icon but not its label; with it, Send ran past the box. */
+@media(max-width:430px){.composer-bar .tool[aria-label="Voice conversation"] span{display:none}}
+/* Same for Notepad and Stats in the tab row: their labels pushed the chat menu off the screen. */
+@media(max-width:480px){.tabs .notetoggle{font-size:0;gap:0;padding-inline:10px}.tabs .notetoggle .ic{width:18px;height:18px}}

@@ -94,7 +94,7 @@ def banner():
     tagline = (f'<text class="sans" x="{x0}" y="{rule_y + 44}" font-size="21" fill="{INK}">'
                f'Trace a decision. Test a fix. Follow a citation.</text>'
                f'<text class="sans" x="{x0}" y="{rule_y + 72}" font-size="21" fill="{INK}">'
-               f'Build a course with <tspan font-weight="600">Clanker</tspan>.</text>')
+               f'Build a course from a <tspan font-weight="600">syllabus</tspan>.</text>')
     rule = (f'<line x1="{x0}" y1="{rule_y}" x2="{x0 + 704}" y2="{rule_y}" stroke="{HAIR}"/>'
             f'<rect x="{x0 - 4}" y="{rule_y - 4}" width="8" height="8" fill="{INK}" transform="rotate(45 {x0} {rule_y})"/>'
             f'<rect x="{x0 + 700}" y="{rule_y - 4}" width="8" height="8" fill="{INK}" transform="rotate(45 {x0 + 704} {rule_y})"/>'
@@ -200,7 +200,7 @@ def orb(cx, cy, r):
             f'<g class="mono" font-size="12" letter-spacing="2.4" fill="{MUTED}">'
             f'<rect class="beat" x="{cx - 64}" y="{cy + r + 62}" width="7" height="7" fill="{EMBER}" '
             f'transform="rotate(45 {cx - 60.5} {cy + r + 65.5})"/>'
-            f'<text x="{cx - 48}" y="{cy + r + 70}">CLANKER · LISTENING</text></g>')
+            f'<text x="{cx - 48}" y="{cy + r + 70}">AUTOMATA · LISTENING</text></g>')
     return defs, css, body
 
 

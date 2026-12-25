@@ -255,14 +255,16 @@ async function applyRoute() {
     const from = S.from;
     S.from = null;
     render();
+    tail.on = false;
     scrollTo(0, from.scroll);
     ($(from.focus) || $('summary'))?.focus({preventScroll: true});
   } else if (r.msg) {
     const target = $('m-' + r.msg);
+    tail.on = false;
     if (target) { target.focus({preventScroll: true}); target.scrollIntoView({block: 'center', behavior: reduced() ? 'auto' : 'smooth'}); }
   } else if (!same || prevTab !== S.tab) {
     if (S.view === 'chat' && S.tab === 'transcript' && S.data?.messages.length) scrollToEnd(false);
-    else scrollTo(0, 0);
+    else { tail.on = false; scrollTo(0, 0); }
   }
   if (S.view === 'chat' && S.data?.generating && !S.stream) follow(S.chatId);
 }
@@ -365,7 +367,7 @@ function phoneChrome() {
 narrow.addEventListener('change', () => S.state && phoneChrome());
 function render({keepScroll = false} = {}) {
   if (!S.state) return;
-  const y = scrollY;
+  const y = scrollY, side = keepScroll ? main.querySelector('.layout>.aside')?.scrollTop : 0;
   const active = document.activeElement;
   const focusId = active?.id, sel = active && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
   renderNav();
@@ -401,7 +403,11 @@ function render({keepScroll = false} = {}) {
     else main.innerHTML=homeView();
   }
   afterRender();
-  if (keepScroll) scrollTo(0, y);
+  if (keepScroll) {
+    scrollTo(0, y);
+    const aside = side && main.querySelector('.layout>.aside');
+    if (aside) aside.scrollTop = side;
+  }
   if (focusId && $(focusId) && focusId !== 'search') {
     const el = $(focusId);
     el.focus({preventScroll: true});
@@ -476,6 +482,7 @@ function renderNav() {
     if (active) $(id).setAttribute('aria-current', 'page');
     else $(id).removeAttribute('aria-current');
   }
+  Study.nav();
   const p = defaultProfile();
   $('routebtn').innerHTML = (p ? routeDot(p) : icon('cpu')) + '<span class="route-label">Model routes</span>' + icon('down');
   $('routebtn').title = p ? `Default route: ${routeLabel(p)}` : 'Add a model route';
@@ -509,7 +516,6 @@ function homeView() {
         <div class="title-plane">
           <div class="stamp"><i></i><time id="local-time"></time><span></span><time id="local-date"></time></div>
           <h1 id="name" class="tagword" data-word="Automata">${tagWord('Automata', 5)}</h1>
-          <div class="hairline" aria-hidden="true"></div>
         </div>
         <button type="button" class="sculpture" aria-label="Exploded view of the core" title="Expand core" aria-pressed="false">
           <canvas id="core" aria-hidden="true"></canvas>
@@ -530,7 +536,7 @@ function homeDesk() {
     <canvas data-shape="${i}" aria-hidden="true"></canvas><span><strong>${title}</strong><small>${detail}</small></span>${icon('arrow')}</button>`).join('');
   return `
       ${composer(null)}
-      <div class="shelf-head"><a class="textlink" href="/timer.html">Timer ↗</a><h2>${chats.length ? 'Recent chats' : 'Quick start'}</h2>
+      <div class="shelf-head"><h2>${chats.length ? 'Recent chats' : 'Quick start'}</h2>
         ${chats.length ? `<button data-act="chats">All chats · ${chats.length}</button>` : ''}
       </div>
       <div class="rack">${cards}</div>
@@ -965,9 +971,34 @@ function transcriptEnd() {
   const bottom = article ? article.getBoundingClientRect().bottom + scrollY : document.documentElement.scrollHeight;
   return Math.max(0, bottom - innerHeight);
 }
+// A growing reply is followed only while the reader is at its end. Scrolling up, by any amount,
+// lets go; coming back down to the end takes hold again. Same for the thinking box inside a reply.
+// Positions the app itself sets are recorded too, or new text could hide a small scroll up.
+const tail = {on: false, y: 0}, looseBoxes = new WeakSet(), boxTops = new WeakMap();
+addEventListener('scroll', () => {
+  const y = scrollY, was = tail.y;
+  tail.y = y;
+  if (S.view !== 'chat' || S.tab !== 'transcript') return;
+  const end = transcriptEnd();
+  if (y < was - .5 && y < end - 1) tail.on = false;
+  // The page has some space under the reply; further down is the notepad, on a narrow screen.
+  else if (y > end + 120) { if (y > was + .5) tail.on = false; }
+  // The reply grows during the scroll down, so arriving can land a little short.
+  else if (y > was + .5 ? y >= end - 140 : y >= end - 1) tail.on = true;
+}, {passive: true});
+document.addEventListener('scroll', ev => {
+  const box = ev.target;
+  if (!box.matches?.('.thinking-body')) return;
+  const y = box.scrollTop, end = box.scrollHeight - box.clientHeight;
+  const was = boxTops.get(box) ?? 0;
+  if (y < was - .5 && y < end - 1) looseBoxes.add(box);
+  else if (y > was + .5 ? y >= end - 60 : y >= end - 1) looseBoxes.delete(box);
+  boxTops.set(box, y);
+}, {capture: true, passive: true});
 function scrollToEnd(smooth = true) {
+  tail.on = true;
   requestAnimationFrame(() => {
-    if (S.view !== 'chat' || S.tab !== 'transcript') return;
+    if (!tail.on || S.view !== 'chat' || S.tab !== 'transcript') return;
     scrollTo({top: transcriptEnd(), behavior: smooth && !reduced() ? 'smooth' : 'auto'});
   });
 }
@@ -2447,12 +2478,11 @@ async function send(interrupt=false, speech=null) {
     }
     fail(e);
   } finally {
-    const nearBottom = Math.abs(scrollY - transcriptEnd()) <= 260;
     S.stream = null;
     if (S.chatId === cid && S.data?.messages.at(-1)?.status === 'streaming') Automata.reply(null);
     S.pendingRender = false;
     await refresh().catch(fail);
-    if (nearBottom && S.chatId === cid && S.tab === 'transcript') scrollToEnd();
+    if (tail.on && S.chatId === cid && S.tab === 'transcript') scrollToEnd();
   }
   if (S.chatId === cid) announce('Clanker replied.');
 }
@@ -2537,6 +2567,7 @@ function activityBlock(m) {
   if(count('fill'))parts.push('Form filling');
   if (count('browser')) parts.push(plural(count('browser'), 'browser visit'));
   if (count('web')) parts.push('read ' + plural(count('web'), 'page'));
+  if (count('site')) parts.push(plural(count('site'), 'website step'));
   if (count('doc')) parts.push(plural(count('doc'), 'document lookup'));
   if (count('python')) parts.push('ran ' + plural(count('python'), 'program'));
   if (count('calculate')) parts.push(plural(count('calculate'), 'calculation'));
@@ -2550,7 +2581,9 @@ function activityBlock(m) {
     parts.push(scope + state + (count('test') > 1 ? ' · ' + plural(count('test'), 'run') : ''));
   }
   if (count('swarm')) parts.push('Swarm · ' + plural(count('swarm'), 'step'));
-  const local = list.filter(a => !['test', 'swarm', 'search', 'web', 'browser', 'session', 'fill', 'inspect', 'doc', 'python', 'calculate', 'pdf'].includes(a.tool)).length;
+  const local = list.filter(a => !['test', 'swarm', 'search', 'web', 'browser', 'session', 'site', 'fill', 'inspect', 'doc', 'python', 'calculate', 'pdf'].includes(a.tool) && !a.tool.includes('.')).length;
+  const connected = list.filter(a => a.tool.includes('.')).length;
+  if (connected) parts.push(plural(connected, 'connected tool'));
   if (local) parts.push(plural(local, 'workspace action'));
   const failed = list.filter(a => !a.ok && a.tool !== 'test').length;
   if (failed) parts.push(`${failed} failed`);
@@ -2563,9 +2596,10 @@ function activityBlock(m) {
       : a.tool === 'test' ? `<span>${a.blocked?'Unverified':a.ok?'Passed':'Failed'} · ${esc(a.arg)}</span><small style="white-space:pre-wrap">${esc(a.detail || '')}</small>`
       : a.tool === 'python' ? `<span><code>python</code> ${esc(a.arg.split('\n').find(l => l.trim() && !/^(import|from) /.test(l.trim())) || a.arg.split('\n')[0])}</span><small>${esc(a.detail || '')}</small>`
       : a.tool === 'pdf' && a.ok && /^\/files\/[0-9a-f]{32}\//.test(a.url || '') ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title || a.arg)}</a><small>PDF · ${esc(a.detail || '')} · <a href="${esc(a.url)}" download="${esc(a.title || a.arg)}">Download</a></small>`
-      : a.tool === 'doc' && a.ok ? `<span>${esc(a.title || 'Document ' + a.arg)}</span><small>${esc([a.detail, a.part && 'part ' + a.part, a.find && `“${a.find}”`].filter(Boolean).join(' · '))}</small>`
+      : a.tool === 'doc' && a.ok ? `<span>${esc(a.title || 'Document ' + a.arg)}</span><small>${esc([a.detail, a.part && 'part ' + a.part, a.find && `“${a.find}”`, a.ask && `Read all of it for: ${a.ask}`].filter(Boolean).join(' · '))}</small>`
+      : a.tool === 'site' ? `<span>${esc(a.arg)}</span>${a.detail ? `<small>${esc(a.detail)}</small>` : ''}`
       : `<span><code>${esc(a.tool)}</code> ${esc(a.arg)}</span>${a.detail ? `<small>${esc(a.detail)}</small>` : ''}`;
-    return `<li class="${a.ok ? '' : 'failed'}">${icon(a.tool === 'test' ? (a.ok ? 'check' : 'cpu') : a.tool === 'swarm' ? 'graph' : a.tool === 'search' ? 'search' : ['web','browser'].includes(a.tool) ? 'link' : ['shell', 'python', 'calculate'].includes(a.tool) ? 'cpu' : a.tool === 'doc' ? 'layers' : a.tool === 'pdf' ? 'download' : 'folder')}<div>${what}</div></li>`;
+    return `<li class="${a.ok ? '' : 'failed'}">${icon(a.tool === 'test' ? (a.ok ? 'check' : 'cpu') : a.tool === 'swarm' ? 'graph' : a.tool === 'search' ? 'search' : ['web','browser','site'].includes(a.tool) ? 'link' : ['shell', 'python', 'calculate'].includes(a.tool) ? 'cpu' : a.tool === 'doc' ? 'layers' : a.tool === 'pdf' ? 'download' : a.tool.includes('.') ? 'link' : 'folder')}<div>${what}</div></li>`;
   }).join('');
   return `<details class="activity" data-msg="${m.id}" ${S.actOpen[m.id] ? 'open' : ''}>
     <summary>${icon('layers')}<span>${esc(parts.join(' · '))}</span>${icon('down')}</summary><ol>${rows}</ol></details>`;
@@ -2621,7 +2655,6 @@ function redrawLive(m) {
     if (m.status!==statusAtSchedule || ['error','stopped'].includes(m.status) || !S.data?.messages.includes(m)) return;
     let el=$('m-'+m.id);
     if (!el) return;
-    const nearBottom=Math.abs(scrollY-transcriptEnd())<=220;
     if(!el.classList.contains('streaming')) {
       el.outerHTML=message({...m,status:'streaming'},S.data.messages.at(-1)===m);
       el=$('m-'+m.id);
@@ -2629,7 +2662,7 @@ function redrawLive(m) {
     const body=el.querySelector('.body');
     const details=el.querySelector('details.thinking');
     const tb=details?.querySelector('.thinking-body');
-    const follow=!tb || tb.scrollTop+tb.clientHeight>=tb.scrollHeight-30;
+    const follow=!tb || !looseBoxes.has(tb);
     const phase=replyPhase(m), note=S.genNotes[m.id];
     const fresh=paint.el?.deref()!==el;
     const labStatus=el.querySelector('.lab-panel strong');
@@ -2649,8 +2682,8 @@ function redrawLive(m) {
       body.insertAdjacentHTML('afterend',activityBlock(m));
     }
     const current=el.querySelector('.thinking[open] .thinking-body');
-    if(current && follow)current.scrollTop=current.scrollHeight;
-    if(nearBottom)scrollToEnd(false);
+    if(current && follow) { current.scrollTop=current.scrollHeight; boxTops.set(current,current.scrollTop); }
+    if(tail.on && S.view==='chat' && S.tab==='transcript'){ scrollTo({top:transcriptEnd(),behavior:'instant'}); tail.y=scrollY; }
     Object.assign(paint,{el:new WeakRef(el),phase,note,thinking:m.thinking,content:m.content,activity:m.activity,time:performance.now()});
   };
   // Coalesce bursts independently of the high-refresh animation loop.
