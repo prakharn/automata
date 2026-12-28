@@ -82,7 +82,8 @@ You can still request the configured project check with `/test` in Build.
 
 Open **Learn** on the host PC, create a course, and choose a source type before uploading
 a batch. Select a file name to check its extracted text. PDF extraction needs Poppler
-(pdftotext and pdftoppm), and image or scanned-page recognition needs Tesseract.
+(pdftotext and pdftoppm), and image or scanned-page recognition needs Tesseract. There is no page limit. Pages that look
+handwritten are read by a trusted local vision model if you have one, and never sent to the cloud.
 The bundled English language data is from tessdata_fast under Apache 2.0.
 DOCX and PPTX extraction uses paragraph text. Paste any missing formulas or diagrams as notes.
 
