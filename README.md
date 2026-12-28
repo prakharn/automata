@@ -1,10 +1,8 @@
 <p align="center">
-  <img src="docs/readme/banner.svg" alt="Automata — a local-first AI workspace" width="100%">
-</p>
-
-<p align="center">
-  <strong>One workspace for conversations, code, research, study, and jobs that run by themselves.</strong><br>
-  Run it on your PC. Choose the models. Keep the files and conversations with you.
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/banner-still.webp">
+    <img src="docs/readme/banner.webp" alt="Automata — a local-first AI workspace" width="100%">
+  </picture>
 </p>
 
 <p align="center">
@@ -17,7 +15,7 @@
   <a href="docs/GUIDE.md">Guide</a>
 </p>
 
-Automata runs a Python server on your computer and opens in your browser. Connect a local model for offline work, or bring an API key for a hosted model. You can use a different model for each conversation. No Automata account or frontend build required.
+Automata is an AI workspace for chat, code, research, and study. It runs a Python server on your computer and opens in your browser. Connect a local model for offline work, or bring an API key for a hosted model. You can use a different model for each conversation. No Automata account or frontend build required.
 
 <sub>These recordings use the real interface with sample data and scripted model replies. The Code demo runs actual tests in a temporary project. The clips are edited for time.</sub>
 
