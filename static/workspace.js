@@ -144,7 +144,7 @@ const Workspace = (() => {
       <div id="usage"></div>
       <div class="ws-pair">${field('Window · tokens',input('window','number'))}${field('Auto threshold · %',input('threshold','number'))}</div>
       ${check('auto','Auto-compact older messages')}
-      <p>Usage estimates include instructions and reserve space for replies. Compaction keeps recent turns and searches earlier messages for passages matching your question. The transcript stays intact. Match the window to your model.</p>
+      <p>Usage estimates include instructions and reserve space for replies. Automatic compacting leaves out older messages and searches them for passages matching your question. Compact… has the model write a summary and keeps what you name word for word. The transcript stays intact. Match the window to your model.</p>
       <h3>Guardrails</h3>
       ${field('Guardrail mode',select('guard',[['auto','Off · run automatically'],['ask','Ask before each action'],['readonly','Read only · ask each time'],['locked','Block tools']]))}
       <p id="ws-auto-warn" ${c.guard==='auto'?'':'hidden'}>Enabled tools run without confirmation. The model can change files and run enabled commands as your user. Tool output goes to your selected model.</p>
@@ -189,8 +189,8 @@ const Workspace = (() => {
       const r=await POST(contextUrl(),{action});
       el.innerHTML=`<progress max="${Math.max(1,r.budget)}" value="${r.used}"></progress>
         <p>≈ ${r.used.toLocaleString()} / ${r.budget.toLocaleString()} input tokens · ${r.count} messages compacted${r.raw>r.used?" · ≈ "+(r.raw-r.used).toLocaleString()+" saved":""}</p>
-        <button class="btn" data-act="compact">Compact now</button>
-        ${r.manual?'<button class="btn" data-act="restore">Clear manual compaction</button>':''}`;
+        <button class="btn" data-compact="open">Compact…</button>
+        ${r.manual?'<button class="btn" data-act="restore">Undo compacting</button>':''}`;
     }catch(e){el.textContent=e.message}
   }
   async function save(){
@@ -206,9 +206,15 @@ const Workspace = (() => {
     renderSettings();
     toast('Workspace settings saved.');
   }
+  // The reply went on without this page: another page answered, or it was stopped.
+  function answered(){
+    document.querySelectorAll('dialog.tool-request[data-asked]').forEach(d=>{d.dataset.over='1';d.close()});
+  }
   function approval(data){
+    answered();
     const dialog=document.createElement('dialog');
     dialog.className='tool-request';
+    dialog.dataset.asked=data.id;
     dialog.innerHTML=modalHead('Allow this action?')+`<div class="modal-body"><p>Output goes to ${esc(data.route)}.</p>
       <p>${esc(data.folder)}</p><pre></pre></div>
       <div class="modal-actions"><button class="btn" autofocus>Deny</button><button class="btn hot">Allow once</button></div>`;
@@ -228,15 +234,21 @@ const Workspace = (() => {
     }else if(data.request.tool==='site'){
       pre.style.whiteSpace='pre-wrap';
       pre.textContent=data.request.arg+(data.request.notice?'\n\n'+data.request.notice:'');
+    }else if(data.request.tool==='image_search'){
+      dialog.querySelector('h2').textContent='Search the web for this picture?';
+      dialog.querySelector('.hot').textContent='Send to Bing';
+      dialog.querySelector('.modal-body').innerHTML=`<img class="ask-picture" alt="The picture to search for" src="data:image/jpeg;base64,${esc(data.request.picture)}">
+        <p>Automata uploads this picture to Bing (Microsoft) to find pages that show it. The matches go to ${esc(data.route)}.</p>`;
     }else pre.textContent=JSON.stringify(data.request,null,2);
     dialog.querySelectorAll('button').forEach(b=>{
       b.removeAttribute('data-act');
       b.onclick=()=>dialog.close(b.classList.contains('hot')?'yes':'no');
     });
-    const timer=setTimeout(()=>dialog.close(),119000);
+    const timer=data.patient?0:setTimeout(()=>dialog.close(),119000);  // work on a goal or list waits for the answer
     dialog.onclose=()=>{
       clearTimeout(timer);
       dialog.remove();
+      if(dialog.dataset.over)return;
       POST('/api/approval',{id:data.id,chat:data.chat,allow:dialog.returnValue==='yes'}).catch(fail);
     };
     document.body.append(dialog);
@@ -271,6 +283,6 @@ const Workspace = (() => {
     }else if(b.dataset.site==='list')sites();
     else sites({action:'login',url});
   });
-  return {sites,add,controls,chips,remove,payload,tab,save,usage,approval,jpeg,clear:key=>drafts.delete(key),
+  return {sites,add,controls,chips,remove,payload,tab,save,usage,approval,answered,jpeg,clear:key=>drafts.delete(key),
     move(from,to){if(drafts.has(from)){drafts.set(to,drafts.get(from));drafts.delete(from)}}};
 })();

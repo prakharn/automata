@@ -63,7 +63,7 @@ def prepare(store, mode, route, system, task, cancel=None, note=None, log=None):
         persona = cfg[mode + "Voice" if seat == "student" else seat + "Voice"]
         label = ("Council · " if not lesson else "") + seat.title() + " · " + persona.title()
         if not model or (pid and not providers.trusted_local(model)):
-            raise providers.ProviderError("Reviewer unavailable. Check Settings → Roles & council.")
+            raise providers.ProviderError("Reviewer unavailable. Check Settings → Roles & reviewers.")
         label += " · " + model["model"]
         if note:
             note(label)

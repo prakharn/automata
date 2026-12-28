@@ -34,20 +34,73 @@ const Managers = (() => {
     if(!rows)return '';
     const flag=(x,key,label)=>`<label class="switch"><input type="checkbox" data-connector-flag="${key}" data-key="${esc(x.id)}" ${x[key]?'checked':''}>${label}</label>`;
     return `<h3 class="section-title">Connectors</h3>
-      <p class="muted">Connect a program on this PC that speaks MCP (Model Context Protocol) and its tools become available in PC chats. It runs as your user, so add only programs you trust. Your guardrail mode applies. Stay local, Code and phone chats can't use connectors.</p>
+      <p class="muted">Connect a program that speaks MCP (Model Context Protocol) and its tools become available in PC chats. It runs on this PC as your user, so add only programs you trust. Your guardrail mode applies. Stay local, Code and phone chats can't use connectors.</p>
       ${rows.map(x=>`<article class="manager-item"><strong>${esc(x.name)}</strong> · ${plural(x.tools.length,'tool')}
-        <small><code>${esc(x.command)}</code></small>
+        <small><code>${esc(masked(x.command))}</code></small>
         <details><summary>Tools</summary>${x.tools.map(t=>`<small><code>${esc(t.name)}</code> ${esc(t.description)}${t.read_only?' · Read only':''}</small>`).join('')}</details>
         ${flag(x,'enabled','Enabled')}
         ${flag(x,'cloud','Allow on cloud and untrusted routes · tool results go to that provider')}
         <div class="manager-actions">${button('connector-refresh','Refresh tools',x.id)}${button('connector-delete','Remove',x.id)}</div></article>`).join('')}
+      <form id="market-form" class="manager-item">
+        <label class="field">Find one in the MCP Registry<input class="input" type="search" name="query" required minlength="2" maxlength="60" placeholder="notion, arxiv, calendar"></label>
+        <div class="manager-actions"><button class="btn">Search</button><span id="market-note" class="muted" role="status"></span></div></form>
+      <div id="market-results"></div>
       <form id="connector-form" class="manager-item">
+        <strong>Or enter a command yourself</strong>
         <label class="field">Name<input class="input" name="name" required maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*" placeholder="college"></label>
         <label class="field">Command<input class="input" name="command" required maxlength="1000" spellcheck="false" placeholder="python3 ~/my-connector/server.py"></label>
         <div class="manager-actions"><button class="btn hot">Connect</button><span id="connector-note" class="muted" role="status"></span></div></form>`;
   }
-  async function connect(payload,note=''){
-    const status=$('connector-note');
+  // Values passed with `env NAME=value` are often keys, so lists show only their names.
+  const masked=c=>c.replace(/^env((?:\s+[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|[^\s'"])*)+)/,(all,vars)=>
+    'env'+vars.replace(/(\s+[A-Za-z_]\w*=)(?:'[^']*'|"[^"]*"|[^\s'"])*/g,'$1•••'));
+  const quoted=s=>/^[\w@%+=:,.\/-]+$/.test(s)?s:/^Win/.test(navigator.platform)?`"${s}"`:`'${s.replace(/'/g,`'"'"'`)}'`;
+  let found=[];
+  function marketItem(x,i){
+    return `<article class="manager-item" data-market="${i}"><strong>${esc(x.title)}</strong> · ${esc(x.publisher)}
+      <small>${esc(x.description)}</small>
+      <small><code>${esc(x.package)}</code> ${esc(x.version)} from ${esc(x.site)}${x.source?` · <a href="${esc(x.source)}" target="_blank" rel="noopener noreferrer">Source code</a>`:''}</small>
+      ${x.missing?`<small>Needs ${esc(x.missing)}, which isn't installed on this PC.</small>`:`<div class="manager-actions">${button('market-setup','Set up',i)}</div>`}</article>`;
+  }
+  async function findConnectors(form){
+    const note=$('market-note'),box=$('market-results'),go=form.querySelector('button');
+    go.disabled=true;note.textContent='Searching…';box.replaceChildren();
+    try{
+      const {items,other,more}=await POST('/api/marketplace',{query:form.elements.query.value});
+      if(!box.isConnected)return;
+      found=items;
+      note.textContent=items.length?'':'Nothing found that Automata can run.';
+      box.innerHTML=(items.length?'<p class="muted">Anyone can publish here, and a listing isn\'t a safety check. The registry confirms the publisher shown, not what the program does.</p>':'')
+        +items.map(marketItem).join('')
+        +(other?`<p class="muted">${plural(other,'more match','more matches')} left out: online-only services, or programs that need setup Automata can't do.</p>`:'')
+        +(more?'<p class="muted">There may be more. Add a word to narrow the search.</p>':'');
+    }catch(e){note.textContent='';throw e;}
+    finally{go.disabled=false;}
+  }
+  function setUp(i){
+    const x=found[i],card=modal.querySelector(`[data-market="${i}"]`);
+    $('market-setup')?.remove();
+    const field=(n,k)=>`<label class="field">${esc(n.label)}${n.required?'':' (optional)'}<input class="input" name="in${k}" ${n.required?'required':''} type="${n.secret?'password':'text'}" autocomplete="off" spellcheck="false" maxlength="600" placeholder="${esc(n.hint)}"><small>${esc(n.description)}</small></label>`;
+    const rows=x.inputs.map((n,k)=>[n,field(n,k)]),optional=rows.filter(([n])=>!n.required);
+    card.insertAdjacentHTML('beforeend',`<form id="market-setup" data-key="${i}">
+      <label class="field">Name<input class="input" name="name" required maxlength="24" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*" value="${esc(x.short)}"></label>
+      ${rows.filter(([n])=>n.required).map(r=>r[1]).join('')}
+      ${optional.length?`<details><summary>${plural(optional.length,'optional setting')}</summary>${optional.map(r=>r[1]).join('')}</details>`:''}
+      <small>Connect downloads this program and runs it as your user, with access to your files:<br><code id="market-command"></code></small>
+      ${x.inputs.some(n=>n.kind==='env')?'<small>Values you enter are saved unencrypted in Automata\'s data folder.</small>':''}
+      <div class="manager-actions"><button class="btn hot">Connect</button>${button('market-cancel','Cancel')}<span id="market-status" class="muted" role="status"></span></div></form>`);
+    const form=$('market-setup');
+    const preview=()=>{$('market-command').textContent=masked(command(form));};
+    form.oninput=preview;
+    preview();
+    form.elements.name.focus();
+  }
+  function command(form){
+    const x=found[form.dataset.key],value=k=>form.elements['in'+k].value.trim();
+    const vars=x.inputs.flatMap((n,k)=>n.kind==='env'&&value(k)?[n.label+'='+quoted(value(k))]:[]);
+    return [...(vars.length?['env',...vars]:[]),...x.parts.map(p=>typeof p==='number'?quoted(value(p)):quoted(p))].join(' ');
+  }
+  async function connect(payload,note='',status=$('connector-note')){
     if(status)status.textContent=note;
     try{
       const {items}=await POST('/api/connectors',payload);
@@ -109,6 +162,19 @@ const Managers = (() => {
   });
   document.addEventListener('submit',e=>{
     const f=e.target;
+    if(f.id==='market-form'){
+      e.preventDefault();
+      findConnectors(f).catch(fail);
+      return;
+    }
+    if(f.id==='market-setup'){
+      e.preventDefault();
+      const go=f.querySelector('.hot');
+      go.disabled=true;
+      connect({action:'add',name:f.elements.name.value,command:command(f)},'Downloading and starting. This can take a minute…',$('market-status'))
+        .then(()=>toast('Connected.')).catch(fail).finally(()=>{go.disabled=false;});
+      return;
+    }
     if(f.id==='connector-form'){
       e.preventDefault();
       const go=f.querySelector('.hot');
@@ -184,6 +250,8 @@ const Managers = (() => {
       }
       if(action==='connector-refresh'){await connect({action:'refresh',id},'Reading tools…');toast('Tools refreshed.');return;}
       if(action==='connector-delete'){if(confirm('Remove this connector?'))await connect({action:'delete',id});return;}
+      if(action==='market-setup'){setUp(+id);return;}
+      if(action==='market-cancel'){$('market-setup').remove();return;}
       const x=entries().find(i=>i.id===id);
       if(action==='new')editor({enabled:true});
       if(action==='cancel')$('manager-editor').replaceChildren();

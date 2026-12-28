@@ -1,5 +1,5 @@
 /* Automata on a phone: an app layout rather than the desktop page in one column.
-   A slim top bar with the screen's title, a bottom tab bar for the four modes, the composer docked
+   A slim top bar with the screen's title, a drawer for everything else (phone.css), the composer docked
    at the bottom of a conversation, a smaller core, and even 16px margins. Loaded after the other
    stylesheets; everything phone-only sits in the media query below. */
 
@@ -9,11 +9,10 @@
 .primary :is(#codebtn,#labbtn,#learnbtn) .ic{display:none}
 
 @media(max-width:704px){
-  :root{--room:16px;--pad:16px;--tabbar:62px;--head:57px;--dock:0px;--tabs-h:0px}
-  body[data-tabs]:not([data-detail]){--tabs-h:calc(var(--tabbar) + env(safe-area-inset-bottom))}
+  :root{--room:16px;--pad:16px;--head:57px;--dock:0px;--tabs-h:0px}
 
   /* ---- one screen, no page scroll: outside a conversation the workspace is exactly the space
-     between the top bar and the tab bar; only a chat list or a transcript scrolls */
+     under the top bar; only a chat list or a transcript scrolls */
   body:not([data-detail]){overflow:hidden;height:100dvh}
   body:not([data-detail]) #workspace{height:calc(100dvh - var(--head) - var(--tabs-h));padding:0;overflow:hidden;
     display:flex;flex-direction:column}
@@ -23,41 +22,17 @@
   .top{border-bottom:1px solid var(--rule)}
   .top .frame{height:56px;min-height:56px;gap:4px;padding:0 8px}
   .top #choose{width:44px;height:44px;min-height:44px;flex:none}
-  body:not([data-detail]) .top #choose{display:none}
-  body:not([data-detail]) .top .frame{padding-left:16px}
   .top-title{display:block;flex:1;min-width:0;font:600 17px/1.2 var(--font);letter-spacing:-.02em;color:var(--ink);
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   body[data-view=home] .top-title{visibility:hidden}  /* the page's own title says Automata */
   .top .top-tools{gap:2px;margin-left:auto}
   .top #routebtn,.top #settingsbtn{width:44px;height:44px;min-height:44px}
   body .top .companion{display:none}
-  /* A blurred or transformed bar would pin the fixed tab bar to itself instead of the screen. */
   body[data-view] .top{backdrop-filter:none;background:var(--paper);transform:none}
 
-  /* ---- bottom tab bar */
-  .top .primary{display:none}
-  body[data-tabs]:not([data-detail]) .top .primary{display:grid}
-  .top .primary{position:fixed;left:0;right:0;bottom:0;transform:none;z-index:30;margin:0;padding:0 0 env(safe-area-inset-bottom);
-    height:calc(var(--tabbar) + env(safe-area-inset-bottom));grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
-    background:var(--paper);border-top:1px solid var(--rule)}
-  .top .primary button,.top .primary button#home,.top .primary button:first-child{
-    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:var(--tabbar);
-    width:100%;min-width:0;margin:0;padding:6px 0 4px;border:0;border-radius:0;background:none;box-shadow:none;
-    font:400 11px/1.1 var(--font);letter-spacing:0;color:var(--muted);position:relative}
-  .top .primary button[hidden]{display:none}
-  .top .primary button .ic,.top .primary :is(#codebtn,#labbtn,#learnbtn) .ic{display:block;width:22px;height:22px}
-  .top .primary #home>span:not(.tab-label){display:none}
-  .top .primary .tab-label{display:inline}
-  .top .primary .tab-long{display:none}
-  .top .primary button[aria-current]{color:var(--ink);font-weight:600;background:none;box-shadow:none}
-  .top .primary button[aria-current] .ic{color:var(--ink)}
-  .top .primary button:after{display:none}
-  .top .primary button:not([aria-current]):hover{background:none}
-  .top .primary button[aria-current]:before{content:'';position:absolute;top:-1px;left:30%;right:30%;height:2px;background:var(--ink)}
-  #toast{bottom:calc(var(--tabs-h) + 14px)}
-
-  /* ---- home: core and title on top, recent chats scroll in the middle, the composer docked at the bottom */
-  body:not([data-detail]) #workspace>.home{display:flex;flex-direction:column;overflow:hidden;padding:0}
+  /* ---- home: the core, the title and the recent chats scroll as one page, the composer docked at the bottom */
+  body:not([data-detail]) #workspace>.home{display:flex;flex-direction:column;overflow:hidden auto;padding:0;overscroll-behavior:contain;scrollbar-width:none}
+  .home::-webkit-scrollbar{display:none}
   .vista{height:auto;flex:none}
   .horizon{position:relative;display:flex;flex-direction:column;align-items:center;padding:4px 16px 0}
   .sculpture{position:relative;width:min(48vw,190px);height:min(30vw,124px);top:auto;right:auto}
@@ -66,8 +41,7 @@
   .title-plane{position:relative;inset:auto;margin-top:-6px}
   .title-plane h1{font-size:clamp(38px,11vw,52px);margin:0}
   .stamp{font-size:9px}
-  .desk{padding:0 16px;flex:1;min-height:0;display:flex;flex-direction:column;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
-  .desk::-webkit-scrollbar{display:none}
+  .desk{padding:0 16px;flex:1 0 auto;display:flex;flex-direction:column}
   .desk>*{flex:none}
   .home.console .desk>.composer{order:9;margin:auto -16px 0;position:sticky;bottom:0;z-index:5;
     padding:10px 12px 12px;background:var(--paper);border-top:1px solid var(--rule)}

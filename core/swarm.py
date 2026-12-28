@@ -75,7 +75,7 @@ def collect(gen, history, index, provider, room):
         task["mode"] = "code review" if gen.review else "planning" if gen.plan else "coding"
         row = gen.app.store._row("SELECT goal,steps FROM code_tasks WHERE chat_id=?", (gen.chat_id,))
         if row:
-            task["goal"] = clip(row["goal"], 800)
+            task["goal"] = "" if row["goal"].startswith("Reached: ") else clip(row["goal"], 800)
             task["pending_steps"] = [clip(step["text"], 180) for step in json.loads(row["steps"])
                                      if not step["done"]][:4]
     evidence = [clip(m["content"], 1200) for m in history[index+1:] if m["role"] == "user"]

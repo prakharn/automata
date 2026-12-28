@@ -10,6 +10,7 @@ Why: on 40 hard generated problems with Qwen 4 35B-A3B (the ~/harness benchmark,
 December 2026), Python tools alone scored 65% and tools plus a certificate 82.5%. Asking
 the model whether its answer looked right helped far less than making it run a check.
 """
+import difflib
 import re
 
 MAX_REMINDERS = 2
@@ -29,7 +30,8 @@ UNTRIED = (
     "Automata hasn't shown this answer: no certificate ran. Run one now with the python tool: "
     "`def certificate():` with asserts that re-derive the answer from the problem, returning the "
     "answer and ending with `print(certificate())`. Then give your final answer. If this question "
-    "has no exact answer a program can check, give your answer again unchanged.")
+    "has no exact answer a program can check, reply with only NOTHING TO CHECK, and Automata shows "
+    "the answer you just wrote.")
 
 FAILED = (
     "Automata hasn't shown this answer: the certificate didn't pass.\n{why}\n"
@@ -60,11 +62,22 @@ def wanted(question):
         return False
     if _PUZZLE.search(text):
         return True
-    numbers = len(re.findall(r"\d+", text))
+    numbers = len(re.findall(r"\d+(?:\.\d+)?", text))  # 1.4 is one number, not two
     if numbers and _STRONG.search(text):
         return True
     # "What is 2+2?" is the calculator's job; a worded problem with several numbers is not.
     return bool(numbers >= 2 and len(text.strip()) >= 50 and _MATH.search(text))
+
+
+def keeps(reply, earlier):
+    """After UNTRIED: does this reply mean "show the answer I just wrote"? Either it says so, or it
+    copies an older message of the chat, which some models do when asked for an answer again."""
+    if re.match(r"(?i)\W*nothing to check\b", reply):
+        return True
+    words = reply.split()[:3000]
+    return len(words) >= 30 and any(
+        difflib.SequenceMatcher(None, words, old.split()[:3000], autojunk=False).ratio() >= .85
+        for old in earlier[-4:])
 
 
 def _tokens(text):

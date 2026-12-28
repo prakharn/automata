@@ -1,0 +1,203 @@
+/* The phone screens: a drawer instead of a tab bar, a rounded message box, your messages as
+   bubbles, and nothing to press smaller than a fingertip. Loaded last. phone.js does the moving. */
+.phone-tools,.drawer-places,.drawer-foot,.drawer-scrim,.message .msg-more{display:none}
+
+@media(max-width:704px){
+  :root{--tap:48px;--round:26px;--bubble:color-mix(in srgb,var(--ink) 9%,var(--paper))}
+  *{-webkit-tap-highlight-color:transparent}
+  button,a,label,summary,select{touch-action:manipulation}
+  /* one flat colour behind text: the grid and the shading cost a repaint on every scroll */
+  body{background-image:none}
+  body:before{display:none}
+
+  /* ---- top bar: menu, title, and what this page needs */
+  .top .primary,.top .top-tools{display:none!important}
+  body .top .frame,body:not([data-detail]) .top .frame{padding:0 4px;gap:0}
+  body .top{border-bottom-color:transparent}
+  body[data-view] .top #choose{display:grid;place-items:center;width:var(--tap);height:var(--tap);min-height:var(--tap);border:0;background:none;box-shadow:none}
+  .top #choose .ic,.phone-tools .ic{width:23px;height:23px}
+  .phone-tools{display:flex;margin-left:auto}
+  .phone-tools .round{width:var(--tap);height:var(--tap);border:0;background:none;box-shadow:none;border-radius:50%}
+  .top-title{text-align:center;font-size:16.5px;padding-inline:4px}
+  #phone-more,body[data-view=home] #phone-new{visibility:hidden}
+  #phone-more{display:none}
+  body:has(#chatopts) #phone-more{display:grid;visibility:visible}
+  body:has(#chatopts) .top-title{text-align:left}
+  body:is([data-coding],[data-lab]) #phone-new{display:none}
+  body:is([data-coding],[data-lab]):not([data-detail]) .phone-tools{width:var(--tap)}
+
+  /* ---- drawer */
+  body .shell .sidebar{display:flex;position:fixed;inset:0 auto 0 0;z-index:70;width:min(86vw,350px);height:auto;margin:0;overflow-y:auto;
+    padding:calc(10px + env(safe-area-inset-top)) 12px 0;background:var(--paper);border:0;border-radius:0 22px 22px 0;overscroll-behavior:contain;
+    transform:translateX(-104%);transition:transform .26s cubic-bezier(.2,.8,.2,1),visibility 0s .26s;visibility:hidden;will-change:transform;scrollbar-width:none}
+  body:is([data-drawer],[data-pulling]) .shell .sidebar{visibility:visible;box-shadow:0 0 50px #0004}
+  body[data-drawer] .shell .sidebar{transform:none;transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+  .drawer-scrim{display:block;position:fixed;inset:0;z-index:69;border:0;padding:0;background:#0006;opacity:0;pointer-events:none;transition:opacity .26s}
+  body[data-drawer] .drawer-scrim{opacity:1;pointer-events:auto}
+  body[data-drawer]{overflow:hidden}
+  .drawer-places{display:grid;margin-bottom:14px}
+  .drawer-name{font:500 32px/1.1 Cormorant,serif;letter-spacing:-.03em;padding:8px 12px 14px}
+  .drawer-places button{display:flex;align-items:center;gap:16px;min-height:50px;padding:0 12px;border-radius:14px;font:500 16.5px/1.2 var(--font);color:var(--ink);text-align:left}
+  .drawer-places button[aria-current]{background:var(--bubble);font-weight:600}
+  .drawer-places .ic{width:22px;height:22px}
+  .drawer-places .nav-count{position:static;margin-left:auto}
+  .sidebar .side-top{padding:12px 0 0;margin:0 0 8px;border-top:1px solid var(--rule)}
+  body .side-top .search{min-height:46px;border-radius:23px;box-shadow:none;border-color:transparent;background:var(--bubble);padding-inline:16px}
+  .side-top .search input{font-size:16px}
+  body .side-top .newchat{width:46px;min-width:46px;height:46px;border-radius:50%;box-shadow:none}
+  .sidebar .spread.listhead{padding:6px 0 4px 12px;align-items:center}
+  .listtools .round{width:44px;height:44px}
+  .sidebar .chatlist{gap:0}
+  .sidebar .chatitem,.sidebar .group-chats .chatitem{min-height:54px;padding:7px 52px 7px 12px;border-radius:14px;border:0}
+  .sidebar .chatitem>.ic{display:none}
+  .sidebar .chatitem[aria-current]{background:var(--bubble)}
+  .sidebar .chatitem[aria-current]:before{display:none}
+  .chatitem strong{font-size:16px;font-weight:500}
+  .chatitem small{font:12.5px/1.4 var(--font);margin-top:2px}
+  .chatrow .rowmenu,.grouprow .rowmenu{width:44px;height:44px;right:2px;background:none;opacity:.7}
+  .grouprow{min-height:50px}
+  .sidebar-foot{display:none}
+  .drawer-foot{display:flex;align-items:center;gap:6px;position:sticky;bottom:0;margin:auto -12px 0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--paper);border-top:1px solid var(--rule)}
+  .drawer-foot button:first-child{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:var(--tap);padding:0 12px;border-radius:14px;font:500 15px var(--font)}
+  .drawer-foot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .drawer-foot .round{width:var(--tap);height:var(--tap);border:0}
+
+  /* ---- message box */
+  body .composer .composer-box,body .home.console .composer-box,:root[data-tone] body .composer .composer-box{border-radius:var(--round);padding:4px;box-shadow:0 2px 14px #0000000f;transition:none}
+  body .composer .composer-box:focus-within{border-color:color-mix(in srgb,var(--ink) 45%,var(--paper))}
+  body .layout .composer,body[data-view=chat] .composer,body .home.console .desk>.composer{border-top:0;padding:6px 10px calc(10px + env(safe-area-inset-bottom));background:var(--paper)}
+  body .composer textarea,body .home.console .composer textarea,body[data-view=chat] .composer textarea{font:400 17px/25px var(--font);letter-spacing:-.01em;min-height:48px;padding:12px 14px 4px}
+  body .composer .composer-bar{gap:2px;padding:0}
+  body .composer .composer-bar>.tool,body .composer .composer-bar>.plus-btn{display:inline-flex;width:44px;min-width:44px;height:44px;padding:0;margin:0;border-radius:50%;align-items:center;justify-content:center;opacity:1;color:var(--ink)}
+  .composer-bar>.tool .ic{width:22px;height:22px}
+  .composer-bar>.tool>span:not(.avatar){display:none}
+  body .composer .composer-bar>.tool[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+  .who-btn .avatar{width:28px;height:28px;border-radius:50%}
+  .bar-gap{display:none}
+  body .composer .composer-bar>.routepick{flex:0 1 auto;min-width:0;max-width:none;height:44px;min-height:44px;margin-right:auto;padding:0 12px;gap:7px;border:0;border-radius:22px;background:color-mix(in srgb,var(--ink) 10%,transparent);font:500 14px var(--font)}
+  .routepick .ic{flex:none}
+  body .composer .composer-bar>.send:is([type=submit],[data-act=stop]){width:44px;min-width:44px;height:44px;min-height:44px;margin:0 0 0 2px;padding:0;border:0;border-radius:50%;box-shadow:none;font-size:0;gap:0;justify-content:center;transition:transform .12s,opacity .15s}
+  body .composer .composer-bar>.send .ic{display:block;width:21px;height:21px}  /* Code and Lab hide it for their text, which phones don't show */
+  .composer-bar>.send[type=submit].hot .ic{transform:rotate(-90deg)}
+  .composer-bar>.send:active{transform:scale(.9)}
+  .composer-box:has(textarea:placeholder-shown):not(:has(.file-chip)) .send[type=submit]{opacity:.38}
+  .file-chip{min-height:44px;border-radius:14px}
+  .queue-actions .btn{min-height:44px;border-radius:22px}
+  .composer-box:has(textarea:placeholder-shown):not(:has(.file-chip)) .queue-actions{display:none}
+
+  /* ---- a conversation */
+  body[data-view=chat]:not([data-coding],[data-lab]):has(.mode-transcript) .tabs{display:none}
+  body .tabs,body[data-view=chat] .tabs{height:52px}
+  .tabs .tab{min-height:var(--tap);font-size:15px}
+  .tabs .notetoggle,.tabs .round{min-width:44px;height:44px}
+  body .layout{padding-top:8px}
+  /* a short page still has its message box at the bottom of the screen */
+  body[data-view=chat]:not([data-coding],[data-lab]) #workspace{display:flex;flex-direction:column;min-height:calc(100dvh - var(--head))}
+  body[data-view=chat]:not([data-coding],[data-lab]) .layout{flex:1;align-items:stretch}
+  body[data-view=chat]:not([data-coding],[data-lab]) #content{flex:1;min-width:0;display:flex;flex-direction:column}
+  body[data-view=chat]:not([data-coding],[data-lab]) #content>.composer{margin-top:auto}
+  body #messages .message{margin:0 0 18px;padding:0;border:0;border-radius:0}
+  /* drawing is skipped for messages far off screen */
+  #messages .message:not(:nth-last-child(-n+3)){content-visibility:auto;contain-intrinsic-block-size:auto 600px}
+  body #messages .message.question{display:flex;justify-content:flex-end;margin-block:10px 20px}
+  .message.question>.avatar,.message.question>div>h3{display:none}
+  .message.question>div{display:flex;flex-direction:column;align-items:flex-end;max-width:86%}
+  .message.question .body{margin:0;padding:11px 16px;border-radius:22px 22px 6px 22px;background:var(--bubble);font-size:16.5px;line-height:1.45}
+  .message.question .body p{margin:0;font-size:inherit}
+  body .message.question .meta{display:none}
+  body .message.question.tapped .meta{display:flex;margin:4px 0 0}
+  .message.is-source .body{outline:2px solid var(--acid-ink);outline-offset:3px}
+  body .message.answer>.avatar{width:28px;height:28px;border-radius:50%;box-shadow:none}
+  body .message.answer>div>h3{padding-left:38px;min-height:28px;font-size:14.5px}
+  body .message.answer .body{font-size:16.5px;line-height:1.6;margin-top:8px}
+  .message .code-block{border-radius:14px;box-shadow:none}
+  .message .code-bar button{min-height:42px;padding-inline:6px}
+  .thinking>summary,.activity>summary,.council>summary{min-height:44px}
+  .todo>summary{min-height:44px;margin:-10px 0 -11px;padding-top:10px}
+  .todo .btn{min-height:44px}
+  /* actions: icons in one row, the rest behind the last one */
+  body .message .meta{gap:0;margin:4px 0 0 -11px;flex-wrap:nowrap}
+  .message .meta>.micro,.message .meta>.tool:not([data-act=copy],[data-voice=read],[data-act=retry],.msg-more){display:none}
+  body .message .meta>.tool{display:inline-flex;font-size:0;gap:0;width:44px;height:44px;min-height:44px;justify-content:center;border-radius:50%}
+  .message .meta>.tool .ic{width:19px;height:19px}
+  .message.question .meta>.tool.danger{display:none}
+
+  /* ---- home: the core has the page, recent chats are a plain list */
+  body .sculpture{width:min(58vw,236px);height:min(38vw,156px)}
+  body .title-plane h1{font-size:clamp(44px,13vw,60px)}
+  body .horizon{padding-top:12px}
+  .shelf-head button{min-height:44px;padding-inline:10px;margin-right:-10px;font-size:14px}
+  body .shelf-head{margin:12px 0 2px}
+  .home .rack:has(.card){gap:0}
+  .home .rack .card{border:0;border-bottom:1px solid var(--rule);border-radius:0;background:none;box-shadow:none;padding:13px 2px;animation:none}
+  .home .rack .card>:is(.row,.foot){display:none}
+  .home .rack .card strong{font-size:16.5px;font-weight:500}
+  .home .rack .card p{font-size:14px;-webkit-line-clamp:1}
+  .home .rack .module{min-height:64px;border-radius:16px}
+
+  /* ---- knowledge graph: a small map of what matters most, then the list */
+  .graph-page{padding:10px 16px 32px}
+  .graph-page>.eyebrow,.graph-page>.graph-title,.graph-tools .axis,.graph-page .legend{display:none}
+  .graph-page .graph-tools{margin:0 0 10px;min-height:44px}
+  .graph-page .graph-tools button{min-height:44px;padding-inline:14px;border-radius:22px;font-size:14px}
+  .graph-page .graph-note{font-size:14px}
+  .graph-page .graph{height:auto;border-radius:16px}
+  .graph#map .node{max-width:44%;min-height:44px;padding:7px 11px;font-size:13px;line-height:1.25;border-radius:14px}
+  .gdetails .chip{min-height:44px;padding-inline:14px;font-size:14px}
+  .gdetails>.seg{display:flex}
+  .gdetails>.seg button{flex:1;padding-inline:4px;justify-content:center;text-align:center}
+  .grow-row{min-height:58px}
+  .grow-row strong{font-size:16px;font-weight:500}
+  .grow-row small{font-size:13.5px}
+  .gsource p{font-size:15px}
+
+  /* ---- sheets */
+  body dialog#dialog,body dialog#dialog.wide{border:0;border-radius:24px 24px 0 0;overscroll-behavior:contain;transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+  dialog#dialog[open]{animation:sheet-up .26s cubic-bezier(.2,.8,.2,1)}
+  dialog#dialog::backdrop{background:#0006;backdrop-filter:none;animation:sheet-fade .2s}
+  dialog .modal-head{touch-action:none}
+  dialog .modal-head h2{font-size:19px}
+  dialog .modal-head .round{width:44px;height:44px;border:0}
+  dialog .modal-body{padding:16px}
+  dialog .chatlist .chatitem{min-height:56px;padding-right:52px}
+  dialog .chatlist .rowmenu{width:44px;height:44px}
+  .phone-rows{display:grid;gap:2px;padding:4px 10px 14px!important}
+  .phone-rows button{display:flex;align-items:center;gap:16px;min-height:56px;padding:8px 12px;border-radius:16px;text-align:left}
+  .phone-rows button>span{flex:1;min-width:0}
+  .phone-rows strong{display:block;font-size:16.5px;font-weight:500}
+  .phone-rows small{display:block;font-size:13.5px;line-height:1.35;color:var(--muted)}
+  .phone-rows .ic{width:23px;height:23px;flex:none}
+  .phone-rows .slash{display:grid;place-items:center;font:500 21px/1 var(--mono)}
+  .phone-rows .danger{color:var(--danger-ink)}
+  .quick-acts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:18px}
+  .quick-acts button{display:grid;justify-items:center;gap:7px;padding:14px 4px 12px;border-radius:16px;background:var(--bubble);font:500 13.5px var(--font)}
+  .quick-acts button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+  .quick-acts .ic{width:22px;height:22px}
+  .popover button{min-height:var(--tap);font-size:16px}
+
+  /* ---- everything else gets a finger's height */
+  .btn,.small-btn,.sheet-btn,.modal-actions .btn,.settings-nav button,.seg button,.textlink.big,.pick-list button,select.input,input.input{min-height:46px}
+  body .settings-nav button{min-height:44px;border-radius:22px;padding-inline:15px;box-shadow:none}
+  .btn,.btn.hot,.small-btn,.sheet-btn,.seg,.seg button,.input{border-radius:14px}
+  .btn.hot,.small-btn{box-shadow:none}
+  body :is(.learn-page,#learn-chat) :is(.btn,.input),body :is(.code-project,.code-main .btn){border-radius:14px;box-shadow:none}
+  .btn:active,.small-btn:active,.sheet-btn:active,.round:active,.phone-rows button:active,.quick-acts button:active,.drawer-places button:active,.pick-list button:active,.sidebar .chatitem:active,.home .rack .card:active,.message .tool:active,.composer-bar>.tool:active{background-color:color-mix(in srgb,var(--ink) 14%,var(--paper));color:var(--ink)}
+  .btn.hot:active{background-color:color-mix(in srgb,var(--ink) 80%,var(--paper));color:var(--paper);transform:scale(.98);box-shadow:none}
+  .code-intro,.learn-intro{min-height:0}
+  .code-tasks button,.code-access button{min-height:44px;min-width:44px}
+  #lab-hint .textlink{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
+  .learn-intro{margin-bottom:18px;padding-bottom:18px}
+  .learn-intro>div{width:100%}
+  .lc-open{bottom:calc(16px + env(safe-area-inset-bottom));min-height:52px;border-radius:26px!important;padding-inline:20px}
+  .learn-page{padding-bottom:96px}
+  #toast{bottom:calc(96px + env(safe-area-inset-bottom))}
+}
+@keyframes sheet-up{from{transform:translateY(60%)}}
+@keyframes sheet-fade{from{opacity:0}}
+@media(max-width:704px) and (max-height:560px){  /* the keyboard is up: the home page is the message box */
+  body .home .vista .sculpture{display:none}
+  body .title-plane h1{font-size:34px}
+  .stamp{display:none}
+}
+@media(prefers-reduced-motion:reduce){dialog#dialog[open],dialog#dialog::backdrop{animation:none}.shell .sidebar,.drawer-scrim{transition:none!important}}
+:root[data-motion=reduce] :is(dialog#dialog,.sidebar,.drawer-scrim){animation:none!important;transition:none!important}

@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -23,26 +25,31 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,8 +70,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,10 +82,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
@@ -86,11 +95,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.google.zxing.client.android.Intents
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import dev.automata.app.R
+import dev.automata.app.ScanActivity
 import dev.automata.app.data.ConnectionConfig
 import dev.automata.app.data.ConnectionParser
 import dev.automata.app.data.ConnectionStore
 import dev.automata.app.data.ProbeResult
+import dev.automata.app.data.findPc
 import dev.automata.app.data.probeServer
+import dev.automata.app.data.reconnect
 import dev.automata.app.ui.theme.AutomataPalette
 import dev.automata.app.ui.theme.Cormorant
 import dev.automata.app.ui.theme.Grotesk
@@ -111,6 +127,8 @@ fun AutomataAppScreen() {
     var activeConfig by remember { mutableStateOf(store.load()) }
     var showConnectForm by remember { mutableStateOf(activeConfig == null) }
     var initialUrlOverride by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(activeConfig?.alternates?.isNotEmpty() == true) }
+    var attempt by remember { mutableIntStateOf(0) }
 
     if (showConnectForm || activeConfig == null) {
         ConnectScreen(
@@ -120,6 +138,7 @@ fun AutomataAppScreen() {
                 store.save(cfg)
                 activeConfig = cfg
                 initialUrlOverride = loadUrl
+                searching = false
                 showConnectForm = false
             },
             onCancel = if (activeConfig != null) {
@@ -129,13 +148,37 @@ fun AutomataAppScreen() {
             },
         )
     } else {
-        val cfg = activeConfig!!
-        val startUrl = initialUrlOverride ?: rememberStartUrl(cfg)
-        AutomataBrowserScreen(
-            config = cfg,
-            startUrl = startUrl,
-            onSwitchPc = { showConnectForm = true },
-        )
+        // The PC's address changes with the network, so look for it when the app opens and on Retry.
+        LaunchedEffect(attempt) {
+            if (searching) {
+                val saved = activeConfig!!
+                val found = reconnect(saved)
+                if (found != saved) {
+                    store.save(found)
+                    activeConfig = found
+                }
+                searching = false
+            }
+        }
+        if (searching) {
+            FindingScreen()
+        } else {
+            val cfg = activeConfig!!
+            AutomataBrowserScreen(
+                config = cfg,
+                startUrl = initialUrlOverride ?: rememberStartUrl(cfg),
+                onRetry = if (cfg.alternates.isEmpty()) {
+                    null
+                } else {
+                    {
+                        initialUrlOverride = null
+                        searching = true
+                        attempt++
+                    }
+                },
+                onSwitchPc = { showConnectForm = true },
+            )
+        }
     }
 }
 
@@ -145,6 +188,19 @@ private fun rememberStartUrl(config: ConnectionConfig): String {
         config.homeUrl
     } else {
         config.pairUrl
+    }
+}
+
+@Composable
+private fun FindingScreen() {
+    val k = LocalPalette.current
+    Column(
+        modifier = Modifier.fillMaxSize().paperGrid().padding(28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AutomataLogo(modifier = Modifier.size(72.dp))
+        Eyebrow("Finding your PC", color = k.muted)
     }
 }
 
@@ -167,16 +223,22 @@ internal fun ConnectScreen(
     }
     var connecting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // A pasted or scanned link can hold more addresses than the field shows.
+    var pasted by remember { mutableStateOf<ConnectionConfig?>(null) }
 
-    fun submitConnection() {
+    fun connect(link: ConnectionConfig) {
         if (connecting) return
-        val parsed = ConnectionParser.parse(addressInput, pairCodeInput)
-        parsed.onFailure { err ->
-            errorMessage = err.message ?: "Check the PC address."
-        }.onSuccess { cfg ->
-            errorMessage = null
-            connecting = true
-            scope.launch {
+        errorMessage = null
+        connecting = true
+        scope.launch {
+            val found = if (link.alternates.isEmpty()) null else findPc(link)
+            if (link.alternates.isNotEmpty() && found == null) {
+                connecting = false
+                errorMessage = "Couldn't reach the PC at any of its addresses. Check that Automata is running with " +
+                    "Phone access on, and that this phone is on the same Wi-Fi or signed in to Tailscale. " +
+                    "If you made a new link since, scan the code again."
+            } else {
+                val cfg = found ?: link
                 when (val probe = probeServer(cfg)) {
                     is ProbeResult.Ready -> {
                         connecting = false
@@ -190,6 +252,46 @@ internal fun ConnectScreen(
                 }
             }
         }
+    }
+
+    fun submitConnection() {
+        ConnectionParser.parse(addressInput, pairCodeInput).onFailure { err ->
+            errorMessage = err.message ?: "Check the PC address."
+        }.onSuccess { typed ->
+            val same = pasted?.takeIf { it.baseUrl == typed.baseUrl && it.pairCode == typed.pairCode }
+            connect(same ?: typed)
+        }
+    }
+
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        if (text == null) {
+            if (result.originalIntent?.hasExtra(Intents.Scan.MISSING_CAMERA_PERMISSION) == true) {
+                errorMessage = "Scanning needs the camera. Allow it in Android's app settings, or paste the link instead."
+            }
+            return@rememberLauncherForActivityResult
+        }
+        val link = ConnectionParser.parse(text).getOrNull()
+        if (link == null || link.pairCode.isBlank()) {
+            errorMessage = "That isn't an Automata code. Scan the one in Settings → Phone access on the PC."
+        } else {
+            addressInput = link.baseUrl
+            pairCodeInput = link.pairCode
+            pasted = link
+            connect(link)
+        }
+    }
+
+    fun scan() {
+        errorMessage = null
+        scanner.launch(
+            ScanOptions()
+                .setCaptureActivity(ScanActivity::class.java)
+                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Point at the code in Settings → Phone access")
+                .setBeepEnabled(false)
+                .setOrientationLocked(false),
+        )
     }
 
     Column(
@@ -237,14 +339,37 @@ internal fun ConnectScreen(
         ) {
             Eyebrow("How to pair")
             listOf(
-                "On the PC, open Automata and go to Settings → Phone access.",
-                "Turn Phone access on and copy a pairing link: a 100.x Tailscale link works away from home, your Wi-Fi address at home.",
-                "Paste the link below, or type the PC's address.",
+                "On the PC, open Automata, go to Settings → Phone access and turn it on.",
+                "Scan the code it shows.",
+                "On the same Wi-Fi, that's all. To use Automata anywhere, follow the Tailscale steps on that page.",
             ).forEachIndexed { i, step ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("%02d".format(i + 1), color = k.faint, fontFamily = Plex, fontSize = 12.sp, lineHeight = 20.sp)
                     Text(step, color = k.ink, fontSize = 14.sp, lineHeight = 20.sp)
                 }
+            }
+        }
+
+        HotButton(
+            text = if (connecting) "Finding the PC…" else "Scan the code on your PC",
+            onClick = { scan() },
+            enabled = !connecting,
+            busy = connecting,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (!errorMessage.isNullOrBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().card(border = k.danger.copy(alpha = 0.5f)).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(Modifier.padding(top = 6.dp)) { Diamond(k.danger) }
+                Text(
+                    text = errorMessage!!,
+                    color = k.danger,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
             }
         }
 
@@ -254,12 +379,13 @@ internal fun ConnectScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Eyebrow("PC address or pairing link", color = k.muted)
+                Eyebrow("Or use a link", color = k.muted)
                 TextAction("Paste link", strong = true, onClick = {
                     val text = clipboard.getText()?.text?.trim().orEmpty()
                     if (text.isNotEmpty()) {
                         ConnectionParser.parse(text).onSuccess { cfg ->
                             addressInput = cfg.baseUrl
+                            pasted = cfg
                             if (cfg.pairCode.isNotEmpty()) pairCodeInput = cfg.pairCode
                             errorMessage = null
                         }.onFailure {
@@ -336,65 +462,26 @@ internal fun ConnectScreen(
             }
         }
 
-        if (!errorMessage.isNullOrBlank()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().card(border = k.danger.copy(alpha = 0.5f)).padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(Modifier.padding(top = 6.dp)) { Diamond(k.danger) }
-                Text(
-                    text = errorMessage!!,
-                    color = k.danger,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                )
-            }
-        }
-
-        HotButton(
-            text = if (connecting) "Checking the PC…" else "Connect to PC  →",
-            onClick = { submitConnection() },
-            enabled = !connecting,
-            busy = connecting,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        PlainButton("Connect to PC", onClick = { submitConnection() }, modifier = Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun AutomataLogo(modifier: Modifier = Modifier) {
-    val k = LocalPalette.current
-    Box(modifier = modifier.background(k.ink, Corner)) {
-        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-            val w = size.width
-            val h = size.height
-            fun bar(x1: Float, y1: Float, wFrac: Float, hFrac: Float) {
-                val p = Path().apply {
-                    moveTo(w * x1, h * y1)
-                    lineTo(w * (x1 + wFrac), h * y1)
-                    lineTo(w * (x1 + wFrac - 0.14f), h * (y1 + hFrac))
-                    lineTo(w * (x1 - 0.08f), h * (y1 + hFrac))
-                    close()
-                }
-                drawPath(p, color = k.paper)
-            }
-            bar(0.24f, 0.10f, 0.68f, 0.18f)
-            bar(0.16f, 0.41f, 0.62f, 0.18f)
-            bar(0.10f, 0.72f, 0.48f, 0.18f)
-        }
-    }
+    Image(painterResource(R.drawable.automata_face), contentDescription = null, modifier = modifier)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AutomataBrowserScreen(
     config: ConnectionConfig,
     startUrl: String,
+    onRetry: (() -> Unit)?,
     onSwitchPc: () -> Unit,
 ) {
     val k = LocalPalette.current
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var canGoBack by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var loading by remember { mutableStateOf(true) }
     var mainFrameError by remember { mutableStateOf<String?>(null) }
@@ -409,14 +496,29 @@ private fun AutomataBrowserScreen(
         pendingFileUpload = null
     }
 
-    BackHandler(enabled = canGoBack) {
-        webViewRef?.goBack()
+    // Back closes the page's open sheet or menu, then goes up a page, then leaves the app running
+    // behind. The page decides; one from an older Automata can't, so there it follows the history.
+    val activity = LocalActivity.current
+    BackHandler {
+        val view = webViewRef
+        if (view == null || mainFrameError != null) {
+            activity?.moveTaskToBack(true)
+        } else {
+            view.evaluateJavascript("window.automataBack ? automataBack() : null") { answer ->
+                when {
+                    answer == "true" -> Unit
+                    answer == "null" && view.canGoBack() -> view.goBack()
+                    else -> activity?.moveTaskToBack(true)
+                }
+            }
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
             pendingFileUpload?.onReceiveValue(null)
             pendingFileUpload = null
+            bridge.view = null
             webViewRef?.destroy()
             webViewRef = null
         }
@@ -428,7 +530,9 @@ private fun AutomataBrowserScreen(
             .background(k.paper)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .imePadding(),
+            // Takes the keyboard's final height as soon as it starts to move. Following it frame by
+            // frame would lay the whole page out again each time; the page slides its message box itself.
+            .windowInsetsPadding(WindowInsets.imeAnimationTarget),
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
@@ -461,6 +565,7 @@ private fun AutomataBrowserScreen(
                         // Android offers this object to every frame, the sandboxed pictures and demos in
                         // replies included, so each call must carry a key only the app's own scripts know.
                         addJavascriptInterface(bridge, "AutomataAndroid")
+                        bridge.view = this
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                 progress = newProgress / 100f
@@ -511,14 +616,12 @@ private fun AutomataBrowserScreen(
                             ) {
                                 loading = true
                                 mainFrameError = null
-                                canGoBack = view?.canGoBack() == true
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 loading = false
-                                canGoBack = view?.canGoBack() == true
                                 CookieManager.getInstance().flush()
-                                view?.evaluateJavascript(bridge.themeWatcher(), null)
+                                view?.evaluateJavascript(bridge.pageScript(), null)
                             }
 
                             override fun onReceivedHttpError(
@@ -563,7 +666,6 @@ private fun AutomataBrowserScreen(
                 },
                 update = { view ->
                     webViewRef = view
-                    canGoBack = view.canGoBack()
                     view.setBackgroundColor(k.paper.toArgb())
                 },
             )
@@ -618,7 +720,7 @@ private fun AutomataBrowserScreen(
                             text = "Retry",
                             onClick = {
                                 mainFrameError = null
-                                webViewRef?.loadUrl(startUrl)
+                                if (onRetry != null) onRetry() else webViewRef?.loadUrl(startUrl)
                             },
                             modifier = Modifier.weight(1f),
                         )
@@ -631,13 +733,14 @@ private fun AutomataBrowserScreen(
 }
 
 /**
- * What the web page may ask of the app: save a download, and report the theme picked in Automata's
- * settings. Every call carries [key], which only the scripts this app injects into the main frame
+ * What the web page may ask of the app: save a download, report the theme picked in Automata's
+ * settings, and the small vibration of a pressed button. Every call carries [key], which only the scripts this app injects into the main frame
  * know, so code in other frames can't use it.
  */
 private class AppBridge(private val context: Context) {
     val key: String = UUID.randomUUID().toString()
     private val main = android.os.Handler(context.mainLooper)
+    var view: View? = null
 
     @JavascriptInterface
     fun saveFile(key: String, dataUrl: String, filename: String, mimeType: String) {
@@ -660,8 +763,15 @@ private class AppBridge(private val context: Context) {
         main.post { ThemeStore.save(context, palette) }
     }
 
-    /** Reports the page's theme now and whenever the settings change it. */
-    fun themeWatcher(): String = """
+    /** Follows the phone's own touch feedback setting. */
+    @JavascriptInterface
+    fun tap(key: String) {
+        if (key != this.key) return
+        main.post { view?.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK) }
+    }
+
+    /** Reports the page's theme now and whenever the settings change it, and presses of its main buttons. */
+    fun pageScript(): String = """
         (() => {
           const key = ${JSONObject.quote(key)};
           const root = document.documentElement;
@@ -673,6 +783,8 @@ private class AppBridge(private val context: Context) {
           if (!window.__automataThemeWatch) {
             window.__automataThemeWatch = new MutationObserver(send);
             window.__automataThemeWatch.observe(root, {attributes: true, attributeFilter: ['style', 'data-tone']});
+            const felt = '.send,.plus-btn,.phone-tools button,#choose,.sidebar button,.phone-rows button,.quick-acts button,.seg button,.msg-more,input[type=checkbox]';
+            document.addEventListener('click', ev => { if (ev.isTrusted && ev.target.closest(felt)) AutomataAndroid.tap(key); }, true);
           }
         })();
     """.trimIndent()

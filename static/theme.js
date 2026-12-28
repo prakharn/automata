@@ -68,8 +68,20 @@
   }
   let resizeTimer;
   addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (!read().scale) apply(); }, 150); });
+  // Publish only this PC's appearance. Never forward the whole preference object.
+  let pending;
+  function publish(p) {
+    if (!['localhost','127.0.0.1','[::1]'].includes(location.hostname)) return;
+    clearTimeout(pending);
+    pending = setTimeout(() => {
+      const {theme, bg, text, accent, second, font, motion, scale, coreColor} = p;
+      fetch('/api/local-appearance', {method:'POST', headers:{'X-Automata':'1','Content-Type':'application/json'},
+        body:JSON.stringify({theme:theme || 'light', bg, text, accent, second, font, motion, scale, coreColor})}).catch(()=>{});
+    }, 160);
+  }
+  publish(read());
   window.AutomataTheme = {read, apply, contrast, THEMES, mode, autoScale,
-    save(p) { try { localStorage.setItem('automata.prefs', JSON.stringify(p)); } catch { /* private mode */ } apply(p); }};
+    save(p) { try { localStorage.setItem('automata.prefs', JSON.stringify(p)); } catch { /* private mode */ } apply(p); publish(p); }};
   apply();
   const mq = matchMedia('(prefers-color-scheme: light)');
   (mq.addEventListener ? mq.addEventListener.bind(mq, 'change') : mq.addListener.bind(mq))(() => { if (read().theme === 'system') apply(); });

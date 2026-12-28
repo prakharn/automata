@@ -55,7 +55,7 @@
 .plan-fields .input{display:block;width:100%;margin-top:6px;background:var(--paper);font-weight:400}
 .plan-fields .wide{grid-column:1/-1}
 /* the assistant */
-#learn-chat[hidden]{display:none}
+#learn-chat[hidden],body:not([data-view=learn]) #learn-chat{display:none}
 #learn-chat .btn{border-radius:3px}
 .lc-open{position:fixed;right:22px;bottom:22px;z-index:20;display:flex;align-items:center;gap:8px;box-shadow:0 6px 24px #0003}
 .lc-panel{position:fixed;top:var(--head);right:0;bottom:0;width:min(420px,100vw);z-index:20;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--hair,var(--rule));box-shadow:-12px 0 40px #0002}

@@ -2,9 +2,9 @@
 
 ← [Back to the README](../README.md)
 
-A chat workspace with Clanker, your space-noir companion. Every conversation opens on a
+A chat workspace for your own models. Every conversation opens on a
 summary and a timeline, with the full transcript one click away. Each chat has a notepad
-Clanker reads, related chats are suggested (and only linked when you accept), and a
+the model reads, related chats are suggested (and only linked when you accept), and a
 knowledge graph ties topics and decisions back to the exact messages they came from.
 
 Runs on your PC. Works from your phone over Wi‑Fi or Tailscale, and keeps working on the
@@ -41,14 +41,16 @@ enter the absolute path to a local folder. This updates the shared Workspace fol
 and file access. Select a model route you trust with the project. Tool results,
 including file contents, go to that model. Tasks stay associated with their folder.
 
-Type `/` in the composer. Choose a command with the arrow keys and Tab, or type it directly.
+Type `/` in the message box, or press **+** and choose **Commands**. Choose a command with the arrow keys and Tab, or type it directly.
 
-- `/goal Fix the checkout bug` saves an objective for future turns. Edit or clear it from Goal.
+- `/goal Fix the checkout bug` works until that is done. Edit or clear it from Goal. See [Goals](#goals).
 - `/plan` investigates without file changes or commands. The checklist is editable.
 - `/build` works through the plan. The model can mark completed steps, and you can correct them.
 - `/review` requests a read-only review. `/test` runs the project check and reports the result.
 - `/diff` shows the last 30 recorded file changes and command outputs.
-- `/new`, `/project`, `/model`, `/permissions`, `/compact`, `/stop` and `/help` manage the session.
+- `/compact keep the API design` shortens what the model reads. See [Compacting](#compacting).
+- `/new`, `/project`, `/model`, `/permissions`, `/stop` and `/help` manage the session.
+- `ultrathink` anywhere in a request asks for the most thinking the model can do.
 
 Build supports project search, paged reads and exact text replacements in UTF-8 files
 up to 1 MB. Edits apply automatically by default. Enable **Require a diff review**
@@ -136,7 +138,7 @@ twice. Choosing a file's type (past paper, handout, notes) uses a model only whe
 otherwise it goes by names. After new files arrive, rebuild the course map to include them.
 
 **Checks while Automata is closed (Linux).** `python3 automata.py --check` gives due reminders, runs a
-check if one is due, and exits. It does nothing while Automata is open. Start it from an hourly timer;
+check if one is due, lets due [voids](#void) work, and exits. It does nothing while Automata is open. Start it from an hourly timer;
 how often courses are really checked is still the setting above. With systemd, put an
 `automata-check.service` and `automata-check.timer` in `~/.config/systemd/user/`, then use:
 
@@ -169,6 +171,167 @@ The stat wheel plots solved attempts divided by scored attempts. Both skip reaso
 Flashcards use the FSRS scheduler with its default retention. Install requirements.txt in
 the Python environment that starts Automata to enable ratings.
 
+## Void
+
+A void is a background assistant that keeps at one job. Open **Void** at the top of the page, pick a
+starting point or an empty one, write what it should do, choose when it works and what it may read, and
+click **Create and start**. Its first report says how it understood the job.
+
+Each void has its own chat. It writes there only when it has something to say, with a desktop notification
+and a count on the Void button, and stays quiet otherwise. Answer it there: what you say about the job
+("skip the rumours", "shorter please") applies to its later runs. It also keeps a short memory you can read
+under **Activity** and change under **Edit**. A void that finishes its job for good pauses itself.
+
+**What it can do.** Runs happen without you, so they can only read: the web, exam dates from Learn, and the
+connectors you tick, and there only the tools marked read-only. It can't send, buy, run commands, open your
+files or change anything. When something should be done it asks, and your answer in its chat works like any
+other chat, with your guardrails. Once a run has read a connector, the web is closed for the rest of that
+run, so text in a mail can't make it send your data anywhere. A cloud model gets a connector's data only if
+you allowed that for the connector.
+
+**Activity** lists every run with its lookups. A run that fails is tried again up to three times, 15 minutes
+apart, and you are told if it still fails. Each run costs about as much as a chat reply with lookups, which
+matters on a paid route. There can be up to 8 voids. Exports contain a void's chat but not the void itself.
+
+Voids work while Automata is open. The timer described under
+[Learn](#learn) runs them while it is closed too, to the nearest hour. A run missed while the PC was off
+happens once, when it is back.
+
+## Void on your screen
+
+This is Void on the desktop, apart from the background jobs above. Press a key anywhere on the desktop, ask about what is on your screen, and Void answers beside the cursor
+and points at things. Turn it on under **Settings → Void** and bind a key to the command shown
+there. It needs a Wayland desktop with `grim`, `quickshell`, `tesseract` and `magick` (ImageMagick). Its
+window follows the look you chose under **Settings → Appearance**. It is made for Hyprland; on other desktops Void sits at the bottom of the screen, and with
+several monitors it may look at the wrong one.
+
+Press the key and type, or talk with **Listen when I press the key** on; it stops listening when you do. Press it again before you talk to type instead, and
+once more to close. Pressing it while it answers asks something new. It remembers the last few questions for
+ten minutes, so follow-ups work.
+
+**Privacy.** It looks only when you ask: one picture of the screen the cursor is on, kept in memory and never
+saved. The microphone is open only while it says it listens. Speech and the text on the screen are recognized
+on this PC. A local model keeps all of it here. Cloud and untrusted routes get the picture and that text, so
+they need **Allow cloud and untrusted models**. Close anything private before asking on one of those.
+
+**Pointing** works best on text, which Automata finds itself and numbers for the model, even one that can't
+see pictures. Icons without text need a vision model and can be off by a little. Void never clicks or
+types. While you type, Enter sends, Shift+Enter starts a new line, and a click beside the box closes it.
+
+**Escape** closes Void at any moment, and the app underneath doesn't get the key. Your other keys and clicks still reach
+that app while Void thinks and answers. This needs Hyprland with its Lua settings; elsewhere Escape works while you type.
+
+## To-do lists
+
+Give a chat or a Code task something bigger and the model writes a to-do list first, then ticks the
+steps off while it works. You don't have to ask. Short questions don't get one; say "make a to-do
+list" if you want it anyway.
+
+- The list sits under the reply. Click its first line to fold it.
+- The reply keeps going until every step is ticked. When the model stops early, Automata sends it back to the
+  open steps. It ends early only if you press Stop, if it needs something from you, or if several rounds in a
+  row bring nothing new.
+- If steps are left over, choose **Continue the list** or just say "continue".
+- In Code the list also fills the task's plan, unless you still have a plan of your own open there.
+- While steps are open there is no limit on tools with a model on this PC or your network. On other models a
+  reply pauses after 100 tools, because each one may cost money. Choose **Continue the list** to go on.
+- Models of about 4B parameters or fewer don't get lists, because they lose track of them. Neither do
+  `/plan`, `/review`, councils, Research, Research Lab or background runs.
+
+## Goals
+
+`/goal All tests pass` makes the model work until that is true. It starts straight away, in a chat or in Code.
+
+- Whenever the model stops, a separate check compares the goal with what the tools really returned. If it isn't
+  met, the model is told what is missing and goes on. The model saying "done" isn't enough.
+- The goal is shown under the reply with the result of the last check. When it is met, it is marked as reached
+  and no longer drives the work.
+- Say how to tell that it is reached, such as "the page loads in under a second" rather than "make it fast".
+- It stops early if you press **Stop**, if only you can help, if several rounds in a row bring nothing new, or
+  after 100 tools on a model that may cost money. **Continue the goal** carries on.
+- If an action needs your approval while it works on a goal or a list, it waits for you with no time limit.
+- When the work outgrows the model's context window, older results are shortened to one line each.
+- While a goal is open, ordinary questions in that chat are just answered.
+- The check is made by the same model, so it can be wrong. Look at the evidence yourself for anything important.
+- Goals need the same models as to-do lists. For others the goal is only text they read.
+
+## Your next message
+
+After a reply, Automata guesses what you may write next and shows it greyed out in the empty message box, in
+chats and in Code.
+
+- Press **Tab** (or the right arrow key) to put it in the box, then edit or send it. On a phone, tap **Use**.
+- To ignore it, just type. **Esc** hides it. Nothing is ever sent by itself.
+- Each guess is one short extra request to the chat's own model, so it follows the chat's **Stay local** choice.
+  It is called off as soon as you send something.
+- Turn it off under **Settings → Replies → Predict my next message**.
+
+## Speaking voices
+
+**Settings → Voice** (reading aloud and voice chat) and **Settings → Void** list the voices installed
+on this PC, most natural first. All of them run on the processor, and nothing is sent anywhere.
+
+- **Kokoro** has 28 English voices, American and British. It sounds the most natural and uses about 0.5 GB of
+  memory once it has spoken. It is an open model (Apache 2.0) from
+  [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX). To add it on
+  another PC, put `onnx/model.onnx`, `tokenizer.json` and the `voices` folder in `voices/kokoro` in Automata's data
+  folder, so that `voices/kokoro/model.onnx` exists.
+- **Lessac** and **Ryan** (Piper) are smaller, quicker and plainer.
+- **System** uses eSpeak, which needs no download and sounds robotic.
+
+## Commands in chats
+
+Type `/` in a Workspace chat, or press **+** and choose **Commands**, for the same commands Code has. Choose one with the arrow keys and
+Tab, or type it. A message that starts with anything else, such as `/etc/hosts`, is sent as text.
+
+- `/plan` works out the steps first. It can look things up, but it can't change files, run commands
+  or use connected tools that aren't marked read-only.
+- `/build` carries out the plan. `/review` checks the work in the chat for mistakes, with the same
+  limits as `/plan`. Each applies to one message, and to that message again if you retry it.
+- `/goal Find five laptops under 60,000 rupees` starts work and keeps going until it is reached. See
+  [Goals](#goals). The goal is the first line of the chat's notepad. `/goal` alone lets you edit or clear it.
+- `/use https://example.org …` works through a website for you.
+- `/persona` chooses who answers. `/council` asks several personas at once.
+- `/diff` lists the commands run and files made in the chat. `/map` explores the connected project,
+  and `/test` opens Code to run its tests.
+- `/compact keep the prices` shortens what the model reads. See [Compacting](#compacting).
+- `/new`, `/project`, `/model`, `/permissions`, `/stop` and `/help` manage the session.
+
+**Ultrathink.** Put `ultrathink` anywhere in a message, in a chat or in Code, for the most thinking the
+model can do on that message. The word lights up in moving colours and a note above the
+buttons confirms it. Models with an effort setting get
+their highest level; others are asked to work more carefully. It is slower and costs more on paid
+models. The word inside an attached file does nothing.
+
+Some commands need the host PC, so a phone shows a shorter list.
+
+## Personas, pictures and councils
+
+**Pictures.** Settings → Personas has a picture for you, for Automata and for each persona. Automata
+crops it to a small square and keeps it in its own database. Phones paired with this PC see it too.
+
+**Personas.** A persona has a name, a short description, instructions and, if you like, its own model.
+Automata starts with five (Sage, Rivet, Thorn, Lumen and Atlas) that you can edit or delete, and holds up
+to 30. Make and edit them in Settings → Personas, or straight from the dialog below.
+**+** → **Who answers**, or `/persona`, chooses who answers in that chat. Whoever you choose then shows beside the **+**. The persona replaces
+the default instructions; your notepad, memory, tools and guardrails work as before. A persona with its
+own model switches the chat to that model. Replies keep the name of whoever wrote them.
+
+**Council.** Choose 2 to 5 personas under the same button, or type `/council` and your question. Each
+answers separately in its own voice, and you see them write. With **Let them reply to each other** on,
+they then respond to one another. Last, the chat's own persona writes a conclusion. A council stays on
+for that chat until you choose **No council**. `/council` with a question calls the last one back, and
+**Regenerate** repeats it. Research and Swarm stay as you set them in each chat too.
+
+- The dialog shows how many model calls a council needs. Models on this PC answer one at a time; cloud
+  models answer together.
+- Members can't use tools, so they can't look things up. The one writing the conclusion can.
+- If a member fails, the others carry on. If any member uses a route that isn't trusted local, no member
+  gets material from chats that stay local. In a chat that stays local, every member needs a trusted local route.
+- Councils work in ordinary chats, not in Code, Research Lab or away mode.
+
+Settings → Roles & reviewers is separate: those reviewers work behind the scenes with fixed styles.
+
 ## Tools and attachments
 
 On the host PC, open **Settings → Tools & context**. Guardrails default to **Off**.
@@ -182,7 +345,7 @@ outside the project. File contents and tool results go to the selected model. St
 disables external web requests and host commands. Web reads use curl and PDF extraction
 uses pdftotext.
 
-**Full terminal.** Tick **Full terminal** to let Clanker run any bash command (PowerShell on
+**Full terminal.** Tick **Full terminal** to let the model run any bash command (PowerShell on
 Windows) in any folder: pipes, scripts, moving and copying files, installing programs. The
 command list doesn't apply to it. It is off until you turn it on. A command can run for up to
 ten minutes, and Stop ends it. For `sudo`, a window on this PC shows the command and asks for
@@ -193,7 +356,7 @@ names look like keys, tokens or passwords are removed before a command runs. Wit
 Choose **Ask before each action** to see each command first. Stay-local chats, **Read only**,
 **Block tools** and requests from a phone can't use it.
 
-**Long files.** Clanker sees a whole file or attachment when it fits in the model's context
+**Long files.** The model sees a whole file or attachment when it fits in the model's context
 window. For a longer one it gets as much as there is room for and can:
 
 - search it, with every match shown next to its page or line number;
@@ -206,18 +369,18 @@ window. For a longer one it gets as much as there is room for and can:
 Files on disk can be text, code, PDF, Word or PowerPoint, up to 100 MB.
 
 **Reading PDFs on the web.** The web tool reads PDF links (papers, manuals, reports) as well
-as pages, up to 30 MB. The text comes with `[p. N]` page marks and in parts, so Clanker can
+as pages, up to 30 MB. The text comes with `[p. N]` page marks and in parts, so the model can
 jump to a section with `find`. Scanned PDFs have no text layer; download them and attach them
 instead, where OCR reads them.
 
 **Making PDFs.** Ask for something "as a PDF" (a report, cheat sheet, letter, study plan) and
-Clanker gets a `pdf` tool. It writes the document in Markdown; Automata lays it out on A4 with
+The model gets a `pdf` tool. It writes the document in Markdown; Automata lays it out on A4 with
 headings, lists, task boxes, tables, quotes, code blocks, clickable links, page breaks
 (`\newpage`) and page numbers, and the reply links to it. Open it in the browser or use
 **Download** in the reply's activity list. Files are saved in the data folder under `files/`,
 reachable only from this PC or a paired phone. The PDFs use the standard Helvetica and
 Courier fonts, which cover Western European languages; other scripts and emoji show as `?`,
-and Clanker is told when that happens. The tool needs no approval: it only writes new files
+and the model is told when that happens. The tool needs no approval: it only writes new files
 into Automata's own data folder.
 
 **Connectors (MCP).** Connect a program on this PC that speaks the Model Context Protocol under
@@ -230,6 +393,15 @@ local, Code and phone chats can't use connectors. They work with trusted local m
 allow cloud routes for that connector, which sends tool results to that provider. A connector
 runs as your user with your file access, so add only programs you trust. It doesn't get
 Automata's environment variables; to pass one, start the command with `env NAME=value`.
+
+**Finding connectors.** The search box in the same place looks through the official MCP Registry
+(`registry.modelcontextprotocol.io`); your search words are sent there. **Set up** shows the exact
+command and asks for any keys or folders the program needs, and nothing is downloaded until you
+click **Connect**. Anyone can publish to the registry. It confirms who the publisher is, not that
+the program is safe, so check the publisher and source code first. Automata lists npm programs
+(needs Node.js) and PyPI programs (needs uv) and pins the version shown: to update one, remove it
+and add it again. Online-only services and Docker images are left out. Keys you enter are saved
+unencrypted in Automata's data folder as part of the command.
 
 Connector data such as mail is written by other people and could contain text meant to steer the
 model. Once a reply has read any, Automata asks before that reply goes online, runs a command,
@@ -272,12 +444,27 @@ frames without sound. Photos and frames need a vision model. Automata saves thos
 for retries and sends them on the attached turn. JSON chat exports include only their labels.
 Document text becomes part of the transcript.
 
-Use the chip-shaped button beside **+** to inspect estimated context usage. Manual compaction
-keeps recent messages and matches words from the latest question against earlier turns.
-It only searches the history allowed by your message limit and privacy settings. Oversized
-tool results can also contribute a labeled excerpt. Auto-compaction applies this
-when the selected percentage of the input budget is reached. Clear manual compaction and turn
-off auto-compaction to return to your regular history settings.
+The **+** menu also has web research, Swarm, who answers, the context window, skills and commands.
+What you switch on there shows beside the **+**; click it to switch it off.
+
+### Compacting
+
+A long chat fills the model's context window. Compacting has the chat's model write a summary of the
+older messages, which then goes with your next messages in their place. The transcript never changes.
+
+Say what must not be lost, and it is copied word for word and kept apart from the summary. Later
+compacting can't drop it either. There are three ways to do it:
+
+- **Stats → Compact…** has a box for what must stay, and lets you leave the last 2, 6 or 12 messages as they are.
+- `/compact keep the budget and every file name`
+- In plain words: `Compact this chat, but keep the budget and every file name`
+
+Afterwards **What was kept** opens, so you can check it and correct or add lines. A small model can miss
+something, so look before you go on. It is always in Stats, next to **Compact again…** and **Undo**.
+
+**Shorten by itself**, also in Stats, applies to all chats. When the selected percentage of the input
+budget is reached, it leaves out older messages and searches them for passages that match your latest
+question. It writes no summary, and it only searches the history your message limit and privacy settings allow.
 
 ## Explore the workspace
 
@@ -313,7 +500,7 @@ name, Engram.
 Use **List models** and **Test** before saving. For Google AI Studio (Gemini), pick
 OpenAI-compatible with the address `https://generativelanguage.googleapis.com/v1beta/openai`.
 
-**Model picker:** click the route/model chip under the message box to switch this chat to any
+**Model picker:** click the model's name in the message box to switch this chat to any
 model from any route (it lists what each server offers; search to filter). The route's own model
 stays its default for other chats. Switching is always manual. Automata never falls back to another route on its own.
 Claude routes default to `claude-opus-5-5`, and for models that support it Automata turns on
@@ -348,7 +535,7 @@ Open the activity list under the answer to see the roles, models and any failure
   calls and can take longer. Exact calculations can still finish locally.
 - Automatic selection is off by default. Enable it to use the existing difficulty
   checks. With Auto enabled, click the composer button to cycle through forced
-  Swarm, a single model, and Auto. The override lasts one reply.
+  Swarm, a single model, and Auto. The override stays on for that chat until you change it.
 - Workers receive bounded text excerpts from the current task and recent chat,
   including inline file text, Code goals and any automatic web lookups. They
   have no tools or images. The final chat model retains the normal permission
@@ -363,7 +550,7 @@ Open the activity list under the answer to see the roles, models and any failure
   summary (from both sides of the conversation), a title, a timeline of key moments, topics
   and decisions. Every timeline entry links to its source message; **Back to timeline**
   returns you where you were. Rename a chat to stop automatic titles.
-- **Notepad.** Saved as you type. Clanker gets it with every reply in that chat. Notes also
+- **Notepad.** Saved as you type. The model gets it with every reply in that chat. Notes also
   feed topics in the graph.
 - **Related chats.** When two chats overlap, a suggestion appears and stays until you
   **Link timelines** or dismiss it (dismissals can be undone). Nothing from another chat is
@@ -372,10 +559,16 @@ Open the activity list under the answer to see the roles, models and any failure
 - **Rename, delete, group.** Every chat in the sidebar has a ⋯ menu (or right-click it): Rename,
   Move to group, Link with…, Select several, Delete. The select button (top of the list) or
   Ctrl+click picks several chats to group, ungroup or delete at once.
-- **Groups and merged timelines.** Groups are folders in the sidebar (the folder button makes one).
+- **Groups and merged timelines.** Groups are folders in the sidebar (folder button → **New group…**).
   Open a group to see every key moment of its chats on one merged timeline, colour-coded by chat, or
   side by side. Grouping is just organisation; **Link all** on the group page makes its chats share
-  context with Clanker.
+  context with the model.
+- **Auto-group chats.** Folder button above the chat list → **Auto-group chats…** → **Suggest groups**. Your
+  summary model, or else the default one, reads the titles and short summaries of the chats in no group
+  and suggests where they go. Rename a group or untick a chat, then move them; **Undo** takes them out again.
+  Chats already in a group never move. Stay local chats are left out unless the model is a trusted local one.
+  **Group new chats by themselves**, in the same dialog and in Settings → Summaries, files a chat after its
+  summary is written. It is off to begin with. A chat you take out of a group stays out.
 - **Knowledge graph.** Chats, topics and decisions, each connection with its source message
   or note.
 - **Live status and thinking.** While a reply is on its way, a pill shows *Waiting for <route>*,
@@ -433,7 +626,8 @@ model picks up where it stopped instead of starting the answer again.
 **Stats**, next to Notepad above a chat (and at the bottom of Code's side panel), shows where
 replies run, an estimate of how full the context window is for the next request, and the
 timings and token counts recorded for this chat's replies: steps, output speed, time to the
-first token, model and tool time, cache hits and output tokens. Token counts appear when the
+first token, model and tool time, cache hits and output tokens. It also has the [compacting](#compacting)
+options. Token counts appear when the
 provider reports them; otherwise speed and output are estimated from the text.
 
 ## Answer quality
@@ -465,6 +659,11 @@ two pages load in parallel. The model can request further pages within the usual
 costs extra time. Expand the activity below a reply to see the queries and pages.
 
 Web searches send keywords to search providers. The usual approval settings apply.
+
+**Reverse image search.** Attach a picture and ask "reverse image search this" or "where is this picture
+from?", or ask later about a picture already in the chat. Automata uploads it to Bing and lists the pages
+that show it. It shows you the picture and asks first every time, even with guardrails on Auto. It needs
+Chromium and Playwright on the PC, and isn't available in chats that stay local.
 Use **Stay local** to prevent web access. When evidence is missing, Automata asks the
 model to identify the gap and avoid unsupported conclusions. The routing uses a
 [common English word list](https://github.com/david47k/top-english-wordlists) and
@@ -517,7 +716,7 @@ best effort, so check important details in Settings. Avoid entering secrets.
   recall on or off independently. The local database holds up to 100 entries. Each reply
   uses up to 12, prioritizing your name, answer style and matches to the latest message.
 - Deleting a source message or chat removes memories learned from it. Forgetting a memory
-  leaves transcripts, previous answers and the manual **Clanker → About you** field intact.
+  leaves transcripts, previous answers and the manual **Instructions → About you** field intact.
 - Saved memories go directly into trusted local reply prompts by default. Sharing them
   with other routes requires turning on the cloud option. Memories learned in **Stay local**
   chats are only recalled in other protected contexts, including the original chat.
@@ -561,10 +760,11 @@ the next try fills only the gap. Every timeline item cites a message the model a
   own background, text, theme and second colours (everything else is mixed from them, and coloured
   text is adjusted so it stays readable); any installed font; interface size (Auto grows it a little
   on very large screens); reduce motion.
-- **Banner** (shared by all devices): Clanker's art, your own image (PNG, JPEG, WebP or GIF up to
+- **Banner** (shared by all devices): the core animation, your own image (PNG, JPEG, WebP or GIF up to
   12 MB), a colour gradient or nothing; beside the title or full width; compact, regular or tall;
   and a focus point to keep the important part in view.
-- **Clanker:** personality, plus *About you*, which Clanker keeps in mind in every chat.
+- **Personas:** pictures, and the personas that can answer in chats.
+- **Instructions:** what every chat starts with, plus *About you*, which the model keeps in mind in every chat.
 - **Replies:** route for new chats, reasoning effort, temperature, longest reply, how much history is
   sent, Enter or Ctrl+Enter to send, message times and model names. Settings a model doesn't
   support are skipped for that model (current Claude models don't take temperature).
@@ -576,17 +776,36 @@ the next try fills only the gap. Every timeline item cites a message the model a
 
 ## Phone access
 
-Settings → **Phone access** → turn it on. Automata opens a second port (8786) for your network
-and shows pairing links. Open one on your phone once (it sets a private cookie); treat it like a
-password. **Make a new link** unpairs every device. Windows may ask to let Python through the
-firewall: allow it on private networks.
+1. On the PC, open **Settings → Phone access** and turn it on. Windows may ask to let Python through
+   the firewall: allow it on private networks.
+2. On an Android phone, install `Automata.apk` from the
+   [latest release](https://github.com/prakharn/automata/releases/latest), then tap **Scan the code on
+   your PC**. On an iPhone, scan the code with the camera and use the browser.
 
-- **Home Wi‑Fi:** use the `192.168.x.x` link.
-- **Anywhere, privately:** install [Tailscale](https://tailscale.com) on the PC and phone and use
-  the `100.x.x.x` link. For HTTPS (needed for the next section), run `tailscale serve --bg 8785` on
-  the PC and open `https://<pc-name>.<tailnet>.ts.net/pair?code=<code from Settings>` on the phone.
+That's all you need on your home Wi‑Fi. To use it from anywhere, follow the three steps under **Use it
+away from home** on the same page: start and sign in to [Tailscale](https://tailscale.com) on the PC,
+install it on the phone with the same account, and turn on the **Secure address**. The page shows which
+steps are done. On Linux, **Start Tailscale** asks for your password, because it turns on the Tailscale
+service and lets your user manage it. If you paired before finishing, scan the code again.
+
+The code holds every address of the PC, and the Android app uses one that works. Before the app sends
+its pairing code to another address, it checks that it's really your PC. Treat the code like a password.
+**Links and pairing code** has the same addresses as text, and **Make a new link** unpairs every device.
 
 The phone uses the PC's chats, notes and routes (including Ollama), so the PC must be on.
+
+**Finding your way on the phone**
+
+- **Menu:** tap the lines at the top left, or swipe right anywhere. It has Chats, Code, Research Lab,
+  Learn, the Library, the Hold Tray, your chats, the default model and Settings. Swipe left to close it.
+- **Message box:** **+** has files, web research, Swarm, who answers, commands, skills and the context window.
+  Something you switch on there shows beside the **+**; tap it to switch it off. Next to it are the
+  model, voice and send.
+- **Replies:** copy, read aloud and regenerate sit under the reply. **⋯** has pin, hold and delete. Tap
+  one of your own messages to see its actions.
+- **Chat options:** **⋯** at the top right, with the summary, notepad and stats. Drag any sheet down by
+  its title to close it.
+- **Back** closes whatever is open, then goes up a page.
 
 ## Away mode (PC off)
 
@@ -600,7 +819,7 @@ each chat's own route; a chat started while away has no PC route yet, so pick on
 summary catches up.
 
 Opening Automata cold with the PC off needs the app installed from an HTTPS address (the
-Tailscale setup above). Then add it to the home screen. Over plain Wi‑Fi, away mode still
+**Secure address** above). Then add it to the home screen. Over plain Wi‑Fi, away mode still
 works for a tab that's already open.
 
 ## Your data

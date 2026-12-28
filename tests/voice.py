@@ -64,7 +64,7 @@ def check():
             page.click('[data-voice=end]')
             page.click('#settingsbtn')
             page.click('[data-id=voice]')
-            page.select_option('[data-speech=name]','ryan')
+            page.select_option('[data-speech=name]',index=0)  # the best one installed
             page.click('[data-voice=preview]')
             phase('Speaking')
             page.click('[data-voice=end]')

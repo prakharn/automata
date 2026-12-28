@@ -106,7 +106,7 @@ with tempfile.TemporaryDirectory() as folder:
     await page.goto(url);
     await page.getByText('Original Second prompt',{exact:true}).waitFor();
     await page.setViewportSize({width:375,height:800});
-    await page.locator('#chatopts').click();
+    await page.locator('#phone-more').click();
     await click('regeneratechat');
     await click('regenerateok');
     await page.getByText('Regenerating reply 1 of 2').waitFor();

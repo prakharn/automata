@@ -1,0 +1,5 @@
+#!/bin/sh
+# Bind this to a key: it asks Void to listen. Press again to type instead, or to close it.
+curl -fsS -m 5 -X POST "http://127.0.0.1:${AUTOMATA_PORT:-8785}/api/pointer" -H 'X-Automata: 1' -H 'Content-Type: application/json' \
+  -d "{\"action\":\"${1:-press}\"}" >/dev/null 2>&1 && exit
+curl -s -m 2 -o /dev/null "http://127.0.0.1:${AUTOMATA_PORT:-8785}/" || notify-send --app-name=Automata "Automata isn't running" "Start it to use Void."

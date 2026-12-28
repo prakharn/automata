@@ -24,7 +24,7 @@ import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import background, site_sessions, connectors, course_folder, course_import, inbox, learn_chat, study_plan, extensions, model_manager, library, analysis, coding, grounding, lab, memory, papers, pdf, roles, providers, quality, research, samples, swarm, verification, workspace, learn, user_profile
+from . import background, site_sessions, commands, connectors, council, personas, course_folder, course_import, inbox, learn_chat, study_plan, voids, todo, extensions, goals, grouping, compacting, marketplace, model_manager, next_message, library, analysis, coding, grounding, lab, memory, papers, pdf, phone, pointer, roles, providers, quality, research, samples, swarm, verification, workspace, learn, user_profile, voice
 from .store import DEFAULT_PERSONA, EditReused, Store, new_id, now
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
@@ -90,12 +90,17 @@ CUT_OFF = "Cut off at the model's output limit."
 class Generation:
     """One streamed reply. Runs in its own thread so it survives the browser leaving."""
 
+    patient = False  # working on a goal or list: an approval has no time limit
+
     def __init__(self, app: "App", chat_id: str, message: dict, profile: dict):
         self.app, self.chat_id, self.message, self.profile = app, chat_id, message, profile
         self.coding = self.plan = self.review = self.test_only = False
+        self.hands_off = False  # /plan and /review in an ordinary chat: look, but change nothing
+        self.typed = None  # the user's own words, when this reply answers a message just sent
         self.verification = None
         self.used_tool = False
         self.local = False
+        self.trusted = False  # asked from a paired phone, which can allow an action
         self.memory_updated = False
         self.continued = 0  # times the reply was continued after reaching the output limit
         self.check_history = None
@@ -107,6 +112,9 @@ class Generation:
         self.certificate = None  # set once the answer states the result of a passing certificate
         self.swarm_request = None
         self.swarm = self.swarm_notes = None
+        self.council = None  # {members, discuss} when several personas answer (core/council.py)
+        self.council_at = None  # where the question sits in the history, once the council has met
+        self.speaker = personas.author(message)
         self.research = False  # deep research: plan, search, read, then write a cited report
         self.lab = None
         self.replay = None  # (original user message IDs, current zero-based turn)
@@ -132,6 +140,12 @@ class Generation:
     def start(self):
         self.thread.start()
 
+    def prompt_as(self, voice, profile, small):
+        """This request as another persona would get it, with what `profile` is allowed to see."""
+        store = self.app.store
+        context = analysis.request_context(store, self.chat_id, profile, personal=self.local, voice=voice)
+        return prompt(store, self.chat_id, context, store.settings(), self.config, small=small)[:2]
+
     def _note(self, text):
         # "generativelanguage.googleapis.com is busy" reads better as "Gemini is busy".
         host = urllib.parse.urlparse(providers.base_url(self.profile)).netloc
@@ -143,7 +157,28 @@ class Generation:
 
     def log(self, entry):
         with self.cond:
-            self.activity = self.activity + [entry]
+            log = self.activity
+            if len(log) >= 400:  # a long run: the oldest plain tool entries make room
+                old = next((i for i, a in enumerate(log) if a["tool"] not in ("goal", "todo", "swarm", "council")), 0)
+                log = log[:old] + log[old + 1:]
+            self.activity = log + [entry]
+            self.cond.notify_all()
+
+    def trim(self):
+        """Hours of work can think a million characters. Keep the newest of it."""
+        if len(self.thinking) > 80_000:
+            with self.cond:
+                self.thinking = "[Earlier thinking left out]\n\n" + self.thinking[-30_000:]
+                self.epoch += 1  # open pages start over with what is left
+                self.cond.notify_all()
+
+    def keep(self, entry):
+        """Show an entry the reply updates as it goes, like its to-do list, in place of the last one."""
+        with self.cond:
+            log = list(self.activity)
+            at = next((i for i, a in enumerate(log) if a["tool"] == entry["tool"]), len(log))
+            log[at:at + 1] = [entry]
+            self.activity = log
             self.cond.notify_all()
 
     def approve(self, request):
@@ -158,12 +193,12 @@ class Generation:
             return not self.cancel.is_set()
         with self.cond:
             self.decision = None
-            self.pending = dict(id=new_id(), request=request, chat=self.chat_id,
+            self.pending = dict(id=new_id(), request=request, chat=self.chat_id, patient=self.patient,
                                 route=self.profile["name"], folder=self.config["folder"])
             self.note = "Waiting for approval"
             self.cond.notify_all()
-            deadline = time.monotonic() + 120
-            while self.decision is None and not self.cancel.is_set() and time.monotonic() < deadline:
+            deadline = None if self.patient else time.monotonic() + 120
+            while self.decision is None and not self.cancel.is_set() and (deadline is None or time.monotonic() < deadline):
                 self.cond.wait(.25)
             self.pending = None
             if self.replay and self.decision is not True:
@@ -189,6 +224,7 @@ class Generation:
             if chat["stay_local"] and not providers.trusted_local(self.profile):  # checked again at send time
                 raise providers.ProviderError("This chat stays local, and this route isn't a trusted local one.",
                                               "policy")
+            goals.started(self)
             context = analysis.request_context(store, self.chat_id, self.profile, personal=self.local)
             if self.memory_updated:
                 context["note"] = ("Memory updated. " + context["note"]).strip()
@@ -207,6 +243,14 @@ class Generation:
             if stats["count"]:
                 context["note"] = (context.get("note", "") + f" Compacted {stats['count']} older messages.").strip()
             options = {k: settings.get(k) for k in ("temperature", "max_tokens", "effort")}
+            asked = history[-1]["content"] if history and history[-1]["role"] == "user" else ""
+            command, ultra = commands.read(self.typed if self.typed is not None else commands.typed(asked))
+            if command and not self.coding and not self.research:
+                system += "\n\n" + commands.GUIDES[command]
+                self.hands_off = command in ("plan", "review")
+            if ultra:
+                system += "\n\n" + commands.ULTRA
+                options["effort"] = "max"
             if settings["workspace"]:
                 options["window"] = self.config["window"]
             mode = settings["answer_quality"]
@@ -223,7 +267,7 @@ class Generation:
                 self.specialist = not self.coding and grounding.needed(history)
                 if self.specialist:
                     system += "\n\n" + grounding.GUIDE
-                if self.specialist or quality.needs_thorough(history[-1]["content"]):
+                if self.specialist or ultra or quality.needs_thorough(history[-1]["content"]):
                     mode = "thorough"
                 elif (mode == "auto" and not self.coding and not options.get("effort")
                       and self.profile["model"].lower().startswith("unbound-")
@@ -231,7 +275,7 @@ class Generation:
                       and quality.simple_lookup(history[0]["content"])):
                     options["effort"] = "none"
             if (self.local and not self.small and not self.research and not self.replay and not self.test_only
-                    and self.swarm_request is not False
+                    and self.swarm_request is not False and not self.council
                     and history and history[-1]["role"] == "user" and providers.trusted_local(self.profile)):
                 cfg = {**swarm.DEFAULTS, **settings["swarm"]}
                 if self.swarm_request or (cfg["adaptive"] and (
@@ -240,12 +284,12 @@ class Generation:
             self.mode = mode
             if mode == "thorough" and not options.get("effort") and settings.get("show_thinking"):
                 options["effort"] = "high"
-            options["thinking"] = settings.get("show_thinking", True)
+            options["thinking"] = ultra or settings.get("show_thinking", True)
             options["on_retry"] = self._note
             options["trace"] = self.trace
             options["meter"] = self.meter
             mode_key = "code" if self.coding else "workspace"
-            if (self.local and settings.get("roles") and history and not self.test_only
+            if (self.local and settings.get("roles") and history and not self.test_only and not self.council
                     and not re.match(r"(?i)^/(session|fill|use)\s+", history[-1]["content"].strip())):
                 task = "\n".join(m["role"] + ": " + m["content"] for m in history[-4:]
                                  if m["role"] in ("user", "assistant"))
@@ -358,7 +402,7 @@ class Generation:
 
     def _stream(self, store, mid, system, history, options):
         last_save = time.monotonic()
-        run = research.run if self.research else workspace.stream
+        run = council.run if self.council else research.run if self.research else workspace.stream
         for kind, chunk in run(self, system, history, options, providers.stream_chat):
             with self.cond:
                 self.note = ""
@@ -529,6 +573,14 @@ class Analyzer:
             store.update_chat(cid, analysis_state="error", analysis_error=f"Unexpected error: {e}")
         self.app.bump()
         if summarized and not self.stopped and not self.app.generations:
+            try:  # only with the setting on
+                if self.app.sorter.file(store, cid):
+                    self.app.bump()
+            except providers.ProviderError:
+                pass  # the chat just stays where it is
+            except Exception:
+                traceback.print_exc()
+        if summarized and not self.stopped and not self.app.generations:
             try:  # at most once a day, and only when memory settings allow it
                 if user_profile.refresh(store):
                     self.app.bump()
@@ -545,6 +597,7 @@ class App:
         legacy = os.path.join(data_dir, "engram.db")
         current = os.path.join(data_dir, "automata.db")
         self.store = Store(legacy if os.path.exists(legacy) and not os.path.exists(current) else current)
+        personas.seed(self.store)
         self.courses = learn.Courses(self.store)
         self.google = library.Google(self.data_dir)
         self.lock = threading.RLock()
@@ -556,9 +609,14 @@ class App:
         self.shares = {}
         self.queues = {}
         self.generations: dict[str, Generation] = {}
+        self.guesses = next_message.Guesses()
+        self.sorter = grouping.Sorter()
+        self.compacting = compacting.Jobs(self.bump)
         self.version = 0
         self.changed = threading.Condition()
         self.analyzer = Analyzer(self)
+        self.voids = voids.Runner(self)
+        self.pointer = pointer.Pointer(self)
         self.local_server = None
         self.open_lock = None
         self.remote_server = None
@@ -582,6 +640,7 @@ class App:
         self.open_lock = background.app_lock(self.data_dir)
         self.analyzer.start()
         self.watcher.thread.start()
+        self.voids.thread.start()
         if self.store.settings().get("remote_enabled"):
             self.start_remote()
         threading.Thread(target=self.local_server.serve_forever, daemon=True, name="http").start()
@@ -614,7 +673,11 @@ class App:
             self.analyzer.cond.notify_all()
         for g in list(self.generations.values()):
             g.cancel.set()
+        self.compacting.stop()
+        self.sorter.stop()
         self.watcher.stop.set()
+        self.voids.close()
+        self.pointer.close()
         self.connectors.close()
         self.stop_remote()
         if self.local_server:
@@ -637,9 +700,11 @@ class App:
             "profiles": [mask(p) for p in self.store.profiles()],
             "default_profile": s.get("default_profile"),
             "generating": list(self.generations),
+            "compacting": {cid: self.compacting.view(cid) for cid in list(self.compacting.now)},
             "kinds": providers.KINDS,
             "banner": {k[7:]: s.get(k) for k in BANNER_KEYS},
             "groups": self.store.groups(),
+            **personas.view(self.store),
         }
 
     def chat_view(self, cid: str, *, chats=None, timelines=None) -> dict:
@@ -680,13 +745,15 @@ class App:
                "data_dir": self.data_dir if local else None,
                "remote": {"enabled": bool(s.get("remote_enabled")), "modes": bool(s.get("phone_modes", True)),
                           "running": bool(self.remote_server),
-                          "port": self.remote_port(), "error": self.remote_error}}
+                          "port": self.remote_port(), "error": self.remote_error},
+               "voices": voice.choices(self.data_dir)}
         if local:
             out["roles"] = {**roles.DEFAULTS, **s.get("roles", {})}
             out["swarm"] = {**swarm.DEFAULTS, **s["swarm"]}
             out["memory"] = {**memory.view(self.store), "profile": user_profile.view(self.store)}
             out["extensions"] = extensions.view(self.store)
             out["connectors"] = connectors.view(self.store)
+            out["pointer"] = pointer.view(self.store)
             out["workspace"] = workspace.config(s)
             token = self.store.remote_token()
             urls = [f"http://{ip}:{self.remote_port()}" for ip in lan_addresses()]
@@ -717,7 +784,7 @@ class App:
                            SELECT ?,?,?,number,name,pages,body,? FROM docs WHERE id=?""",
                         (new_id(), cid, user["id"], now(), doc["id"]))
         reply = store.add_message(cid, "assistant", "", status="streaming", model=profile["model"],
-                                  profile_id=profile["id"])
+                                  profile_id=profile["id"], persona=personas.stamp(personas.get(store, chat["persona_id"])))
         gen = Generation(self, cid, reply, profile)
         gen.local, gen.replay = True, (ids, index)
         return gen
@@ -751,7 +818,7 @@ class App:
                 cid = store.create_chat(source["title"][:102] + " · Regenerated", profile_id=profile["id"],
                                         model=profile["model"], glyph=source["glyph"],
                                         stay_local=source["stay_local"])["id"]
-                store.update_chat(cid, title_locked=1, group_id=source["group_id"])
+                store.update_chat(cid, title_locked=1, group_id=source["group_id"], persona_id=source["persona_id"])
                 note = store.note(source_id)["body"]
                 if note:
                     store._exec("UPDATE notes SET body=?,version=1 WHERE chat_id=?", (note, cid))
@@ -828,7 +895,7 @@ class App:
 
     def begin_reply(self, cid: str, content: str | None, local=False, images=None, research=False,
                     files=None, plan=False, review=False, use_swarm=None, test_only=False, use_lab=False,
-                    lab_count=5, lab_proposals=None, trusted=False, lab_papers=None) -> Generation:
+                    lab_count=5, lab_proposals=None, trusted=False, lab_papers=None, seats=None) -> Generation:
         store = self.store
         with self.lock:
             chat = store.chat(cid)
@@ -843,7 +910,9 @@ class App:
                 if task["folder"] != coding.project(workspace.config(store.settings())):
                     raise HTTPError(409, "Reopen this task's project or start a new Code task.")
             if cid in self.generations:
-                raise HTTPError(409, "Clanker is still answering in this chat.")
+                raise HTTPError(409, "A reply is still being written in this chat.")
+            self.guesses.stop()  # a local model answers one request at a time
+            self.sorter.stop(only_quiet=True)
             profile = store.chat_profile(chat) or store.profile(store.settings().get("default_profile"))
             if not profile:
                 raise HTTPError(400, "Add a model route first (Model routes, top right).", "config")
@@ -879,6 +948,17 @@ class App:
                     swarm.validate(store.settings()["swarm"], store)
                 except ValueError as exc:
                     raise HTTPError(400, str(exc), "swarm")
+            if content is None and seats is None and not (research or use_swarm):  # "Regenerate" asks the same council
+                last = store._row("SELECT role,activity FROM messages WHERE chat_id=? ORDER BY created_at DESC, seq DESC "
+                                  "LIMIT 1", (cid,))
+                seats = council.again(last) if last and last["role"] == "assistant" else None
+            if seats is not None:
+                if research or use_swarm or task or use_lab:
+                    raise HTTPError(400, "Ask a council in an ordinary chat, without Research or Swarm.", "council")
+                try:
+                    seats = council.choose(store, seats, profile, chat["stay_local"])
+                except ValueError as exc:
+                    raise HTTPError(400, str(exc), "council")
             if chat["profile_id"] != profile["id"]:
                 store.update_chat(cid, profile_id=profile["id"])
             memory_updated = False
@@ -907,17 +987,21 @@ class App:
                     msgs = msgs[:-1]
                 if not msgs or msgs[-1]["role"] != "user":
                     raise HTTPError(400, "Nothing to retry yet.")
+            who = None if task or use_lab else personas.get(store, chat["persona_id"]) or voids.in_chat(store, cid)
             reply = store.add_message(cid, "assistant", "", status="streaming", model=profile["model"],
-                                      profile_id=profile["id"])
+                                      profile_id=profile["id"], persona=personas.stamp(who))
             gen = Generation(self, cid, reply, profile)
             gen.memory_updated = memory_updated
+            gen.typed = None if content is None else typed
             gen.local = local
             gen.coding = task["folder"] if task else False
             gen.review = bool(task and review)
             gen.test_only = bool(task and test_only)
             gen.plan = bool(task and (plan or review))
+            gen.trusted = bool(trusted)
             gen.research = research and not task
             gen.swarm_request = use_swarm
+            gen.council = seats
             if use_lab:
                 lab.attach(gen, dict(steps={}, directions=[], finish=False, user=user["id"], **setup))
             self.generations[cid] = gen
@@ -927,7 +1011,7 @@ class App:
 
 
 def lan_addresses() -> list[str]:
-    ips = set()
+    ips, main = set(), None
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ips.add(info[4][0])
@@ -936,12 +1020,21 @@ def lan_addresses() -> list[str]:
     try:  # the address used for the default route
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("10.255.255.255", 1))
-            ips.add(s.getsockname()[0])
+            main = s.getsockname()[0]
     except OSError:
         pass
-    ips = {ip for ip in ips if not ip.startswith(("127.", "169.254."))}
+    return reachable(ips, main)
+
+
+def reachable(ips, main) -> list[str]:
+    """The addresses a phone can use, best first. `main` is the one this PC reaches the internet from."""
+    def useful(ip):
+        if ip.startswith(("127.", "169.254.")):
+            return False
+        # Docker and WSL give the PC extra addresses in 172.16-31 that only the PC itself can reach.
+        return ip == main or not re.match(r"172\.(1[6-9]|2\d|3[01])\.", ip)
     # Tailscale (100.64/10) first: it works away from home too.
-    return sorted(ips, key=lambda ip: (not ip.startswith("100."), ip))
+    return sorted(filter(useful, {*ips, main} - {None}), key=lambda ip: (not ip.startswith("100."), ip != main, ip))
 
 
 # ----------------------------------------------------------------- routing
@@ -1102,8 +1195,12 @@ class Handler(BaseHTTPRequestHandler):
                 return shared_page(self, path)
             if path == "/pair":
                 return self.pair()
+            if path == "/pair/check":
+                return self.pair_check()
             if path == "/banner":
                 return self.banner()
+            if path.startswith("/picture/"):
+                return self.picture(path[9:])
             if path.startswith("/files/"):
                 return self.created_file(path)
             return self.static(path)
@@ -1187,6 +1284,21 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def picture(self, key):
+        """A profile picture. Its address carries a version, so a browser can keep it."""
+        if not self.is_local() and not self.authorized():
+            raise HTTPError(401, "Not paired.")
+        data = personas.picture(self.app.store, key)
+        if not data:
+            raise HTTPError(404, "No picture.")
+        self.send_response(200)
+        self.send_header("Content-Type", personas.image_type(data) or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
     def send_pdf(self, data, name, inline=True):
         self.send_document(data, name, "application/pdf", inline)
 
@@ -1203,7 +1315,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def created_file(self, path):
-        """A PDF Clanker made, by the unguessable link it gave in the reply."""
+        """A PDF Automata made, by the unguessable link it gave in the reply."""
         if not self.is_local() and not self.authorized():
             return self.send_html(401, PAIR_PAGE)
         m = re.fullmatch(r"/files/([0-9a-f]{32})/([^/\\]+\.pdf)", path)
@@ -1236,6 +1348,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def pair_check(self):
+        """Let the app see that this is the PC it was paired with before it sends its code: another device
+        can have the same address on another Wi-Fi. The proof is worthless for any other question."""
+        nonce = self.query().get("n", "")
+        if not self.app.store.settings().get("remote_enabled") or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise HTTPError(404, "Not found.")
+        proof = hmac.new(self.app.store.remote_token().encode(), b"automata-pair:" + nonce.encode(), "sha256")
+        return self.send_json(200, {"proof": proof.hexdigest()})
+
     # streaming --------------------------------------------------------------
     def stream_generation(self, gen: Generation, first_events=()):
         self.send_response(200)
@@ -1258,7 +1379,7 @@ class Handler(BaseHTTPRequestHandler):
             sent = sent_t = 0
             note_sent = ""
             epoch_sent = gen.epoch
-            acts_sent = 0
+            acts_sent = None  # the list itself: a council rewrites its entries as members speak
             approval_sent = None
             def can_review():
                 return gen.pending and self.trusted() and (self.is_local() or
@@ -1268,7 +1389,7 @@ class Handler(BaseHTTPRequestHandler):
                     gen.cond.wait_for(lambda: len(gen.text) > sent or len(gen.thinking) > sent_t or gen.done
                                       or gen.note != note_sent or gen.epoch != epoch_sent
                                       or (can_review() and gen.pending["id"] != approval_sent)
-                                      or len(gen.activity) != acts_sent, timeout=15)
+                                      or gen.activity is not acts_sent and gen.activity, timeout=15)
                     text, thinking, done, final, note = gen.text, gen.thinking, gen.done, gen.final, gen.note
                     activity = gen.activity
                     approval = gen.pending if can_review() else None
@@ -1280,18 +1401,18 @@ class Handler(BaseHTTPRequestHandler):
                 if note != note_sent:
                     emit("status", {"text": note})
                     note_sent, fresh = note, True
-                if approval and approval["id"] != approval_sent:
-                    emit("approval", approval)
-                    approval_sent, fresh = approval["id"], True
-                if len(activity) != acts_sent:
+                if activity is not acts_sent and activity:
                     emit("activity", {"items": activity})
-                    acts_sent, fresh = len(activity), True
+                    acts_sent, fresh = activity, True
                 if len(thinking) > sent_t:
                     emit("thinking", {"text": thinking[sent_t:]})
                     sent_t, fresh = len(thinking), True
                 if len(text) > sent:
                     emit("delta", {"text": text[sent:]})
                     sent, fresh = len(text), True
+                if approval and approval["id"] != approval_sent:  # last: anything after it means it was answered
+                    emit("approval", approval)
+                    approval_sent, fresh = approval["id"], True
                 if not fresh and not done:
                     chunk(b": keep-alive\n\n")
                 if done:
@@ -1387,6 +1508,53 @@ def library_tools(h, tool):
         raise HTTPError(400,str(exc)) from None
 
 
+@route("POST", "/api/local-model")
+def local_model(h):
+    import tempfile
+    local_only(h)
+    data = h.body()
+    pid, model = _str(data, "pid", 64, True), _str(data, "model", 512, True)
+    profile = h.app.store.profile(pid)
+    if not profile or not model:
+        raise HTTPError(400, "Select an available model.")
+    target = os.path.join(h.app.data_dir, "money-model.json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=h.app.data_dir, delete=False) as out:
+        json.dump({"pid": pid, "model": model}, out)
+    try:
+        os.replace(out.name, target)
+    finally:
+        if os.path.exists(out.name):
+            os.unlink(out.name)
+    return {"ok": True}
+
+
+@route("POST", "/api/local-appearance")
+def local_appearance(h):
+    """Share an allowlisted visual snapshot with companion apps on this computer."""
+    import tempfile
+    local_only(h)
+    p = h.body()
+    clean = {"theme": p.get("theme") if p.get("theme") in ("dark", "light", "system") else "light"}
+    for key in ("bg", "text", "accent", "second", "coreColor"):
+        if isinstance(p.get(key), str) and re.fullmatch(r"#[0-9a-fA-F]{6}", p[key]):
+            clean[key] = p[key]
+    if p.get("motion") == "reduce":
+        clean["motion"] = "reduce"
+    if isinstance(p.get("font"), str) and p["font"]:
+        clean["font"] = p["font"][:60]
+    if str(p.get("scale")).isdecimal() and len(str(p["scale"])) <= 3 and 80 <= int(p["scale"]) <= 140:
+        clean["scale"] = int(p["scale"])
+    target = os.path.join(h.app.data_dir, "appearance.json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=h.app.data_dir, delete=False) as out:
+        json.dump(clean, out)
+    try:
+        os.replace(out.name, target)
+    finally:
+        if os.path.exists(out.name):
+            os.unlink(out.name)
+    return {"ok": True}
+
+
 @route("GET", "/api/state")
 def get_state(h):
     state = {**h.app.state(), "on_pc": h.is_local(), "modes": h.trusted()}
@@ -1398,6 +1566,7 @@ def get_state(h):
         tasks = store._rows("SELECT chat_id,goal,steps FROM code_tasks WHERE folder=?", (folder,))
         state["lab_chats"] = [r["chat_id"] for r in store._rows("SELECT DISTINCT chat_id FROM lab_history")]
         state["learn_unread"] = study_plan.unread(store)
+        state["voids"] = voids.brief(store) if h.is_local() else []
         state["swarm_auto"] = bool(settings["swarm"].get("adaptive"))
         state["code"] = dict(folder=folder, computer=cfg["computer"], web=cfg["web"], guard=cfg["guard"], files=cfg["files"],
                              shell=cfg["shell"], review_edits=cfg["review_edits"], verify=cfg["verify"], tasks={t["chat_id"]: dict(goal=t["goal"], steps=json.loads(t["steps"])) for t in tasks})
@@ -1540,9 +1709,13 @@ def create_chat(h):
         if not folder or folder != coding.project(cfg):
             raise HTTPError(409, "Connect the project in Tools & context first.")
     goal = _str(data, "goal", 2000) or ""
+    persona = _persona(store, data.get("persona_id"))
     with store.transaction():
         chat = store.create_chat(_str(data, "title", 120) or "New chat", profile_id=pid,
                                  model=(_str(data, "model", 200) or "").strip() or None, stay_local=stay)
+        if persona:
+            store.update_chat(chat["id"], persona_id=persona["id"])
+            chat = store.chat(chat["id"])
         if folder:
             store._exec("INSERT INTO code_tasks(chat_id,folder,goal) VALUES(?,?,?)", (chat["id"], folder, goal))
     h.app.bump()
@@ -1552,6 +1725,49 @@ def create_chat(h):
 @route("GET", "/api/chats/([0-9a-f]+)")
 def get_chat(h, cid):
     return {**h.app.chat_view(cid), "queue": h.app.queued(cid, h.is_local())}
+
+
+def _persona(store, pid):
+    if pid is None:
+        return None
+    persona = personas.get(store, pid) if isinstance(pid, str) else None
+    if not persona:
+        raise HTTPError(400, "That persona was deleted. Choose another.")
+    return persona
+
+
+@route("GET", "/api/personas")
+def list_personas(h):
+    return {"items": [{k: p[k] for k in ("id", "name", "about", "brief", "profile_id")} for p in personas.every(h.app.store)]}
+
+
+@route("POST", "/api/personas")
+def change_personas(h):
+    data = h.body()
+    store, app = h.app.store, h.app
+    pid = data.get("id") or None
+    if data.get("action") == "delete":
+        _persona(store, pid)
+        personas.delete(store, pid)
+    elif data.get("action") == "save":
+        try:
+            pid = personas.save(store, {k: v for k, v in data.items() if k != "id"}, _persona(store, pid) and pid)["id"]
+        except ValueError as exc:
+            raise HTTPError(400, str(exc))
+    else:
+        raise HTTPError(400, "Choose an action.")
+    app.bump()
+    return {"id": pid, **personas.view(store)}
+
+
+@route("POST", "/api/pictures/(user|automata|[0-9a-f]{16})")
+def change_picture(h, key):
+    try:
+        personas.set_picture(h.app.store, key, h.body().get("image"))
+    except ValueError as exc:
+        raise HTTPError(400, str(exc))
+    h.app.bump()
+    return personas.view(h.app.store)
 
 
 @route("PATCH", "/api/chats/([0-9a-f]+)")
@@ -1575,6 +1791,12 @@ def patch_chat(h, cid):
         if not isinstance(data["stay_local"], bool):
             raise HTTPError(400, "stay_local must be true or false.")
         fields["stay_local"] = int(data["stay_local"])
+    if "persona_id" in data:
+        persona = _persona(store, data["persona_id"])
+        fields["persona_id"] = persona and persona["id"]
+        route = persona and store.profile(persona["profile_id"])  # a persona can come with its own model
+        if route and "profile_id" not in data and (providers.trusted_local(route) or not store.chat(cid)["stay_local"]):
+            fields.update(profile_id=route["id"], model=None)
     if "group_id" in data:
         gid = data["group_id"]
         if gid is not None and not (isinstance(gid, str) and store.group(gid)):
@@ -1592,6 +1814,22 @@ def patch_chat(h, cid):
         h.app.analyzer.schedule(cid, 0)  # catch up the summary with the route just picked
     h.app.bump()
     return {"chat": store.chat(cid)}
+
+
+@route("GET", "/api/phone")
+def get_phone(h):
+    local_only(h)
+    return phone.view(h.app, lan_addresses())
+
+
+@route("POST", "/api/phone")
+def change_phone(h):
+    local_only(h)
+    try:
+        done = phone.act(h.body().get("action"), h.app.port)
+    except ValueError as exc:
+        raise HTTPError(400, str(exc))
+    return {**phone.view(h.app, lan_addresses()), **done}
 
 
 def share_info(app, cid):
@@ -1707,7 +1945,8 @@ def submit_turn(h, cid, data):
                 research=data.get("research") is True, plan=data.get("plan") is True,
                 review=data.get("review") is True, use_swarm=data.get("swarm"),
                 test_only=data.get("test") is True, use_lab=data.get("lab") is True,
-                lab_count=data.get("lab_count", 5), lab_proposals=data.get("lab_proposals", []), lab_papers=data.get("lab_papers", []))
+                lab_count=data.get("lab_count", 5), lab_proposals=data.get("lab_proposals", []), lab_papers=data.get("lab_papers", []),
+                seats=data.get("council"))
     if data.get("delivery") in ("queue", "interrupt"):
         return h.app.enqueue(cid, args, data["delivery"] == "interrupt")
     gen = h.app.begin_reply(cid, **args)
@@ -1715,6 +1954,24 @@ def submit_turn(h, cid, data):
     msgs = store.messages(cid)
     user = next((m for m in reversed(msgs) if m["role"] == "user"), None)
     h.stream_generation(gen, [("user", {"message": user}), ("assistant", {"message": gen.message})])
+
+
+@route("POST", "/api/chats/([0-9a-f]+)/next")
+def guess_next(h, cid):
+    """What the user may write next, or an empty text. Only for a chat whose last reply is finished."""
+    h.body()
+    store = h.app.store
+    chat = _chat_or_404(h, cid)
+    if store._row("SELECT 1 x FROM code_tasks WHERE chat_id=?", (cid,)):
+        modes_only(h)
+    messages = store.messages(cid)
+    profile = store.chat_profile(chat) or store.profile(store.settings().get("default_profile"))
+    if (not store.settings().get("predict_next", True) or h.app.generations or not profile or not messages
+            or messages[-1]["role"] != "assistant" or messages[-1]["status"] != "ok" or not messages[-1]["content"].strip()
+            or chat["stay_local"] and not providers.trusted_local(profile)):
+        return {"text": "", "after": messages[-1]["id"] if messages else None}
+    text = h.app.guesses.make(profile, messages, lambda: bool(h.app.generations))
+    return {"text": text, "after": messages[-1]["id"]}
 
 
 @route("POST", "/api/chats/([0-9a-f]+)/queue")
@@ -1896,6 +2153,57 @@ def create_group(h):
     return {"group": store.group(group["id"])}
 
 
+@route("GET", "/api/groups/auto")
+def sorting_info(h):
+    """What sorting chats into groups would work on, and with which model."""
+    store = h.app.store
+    profile, s = grouping.route(store), store.settings()
+    chats, private = grouping.readable(store, profile) if profile else ([], set())
+    done = h.app.sorter.done
+    return {"model": f"{profile['name']} · {profile['model']}" if profile else "", "online": bool(profile) and not providers.is_local(profile),
+            "loose": sum(1 for c in chats if not c["group_id"]),
+            "private": sum(1 for c in store.chats() if c["id"] in private and not c["group_id"]),
+            "auto": bool(s.get("auto_group")), "summaries": bool(s.get("auto_summary", True)), "undo": len(done["moved"]) if done else 0}
+
+
+@route("POST", "/api/groups/auto")
+def sort_chats(h):
+    data = h.body()
+    store, sorter, action = h.app.store, h.app.sorter, data.get("action")
+    if action == "suggest":
+        profile = grouping.route(store)
+        if not profile:
+            raise HTTPError(400, "Add a model route first.")
+        try:
+            plan = sorter.suggest(store, profile)
+        except providers.ProviderError as error:
+            raise HTTPError(502, str(error))
+        return {"plan": plan}
+    if action == "stop":
+        sorter.stop()
+        return {"ok": True}
+    if action == "apply":
+        groups = data.get("groups")
+        if (not isinstance(groups, list) or not 1 <= len(groups) <= 200 or not all(
+                isinstance(g, dict) and isinstance(g.get("name"), str) and 0 < len(g["name"].strip()) <= 80
+                and (g.get("id") is None or isinstance(g["id"], str)) and isinstance(g.get("chats"), list)
+                and len(g["chats"]) <= 500 and all(isinstance(c, str) for c in g["chats"]) for g in groups)):
+            raise HTTPError(400, "Every group needs a name.")
+        done = grouping.apply(store, [dict(id=g.get("id"), name=g["name"].strip(), chats=g["chats"]) for g in groups])
+        if done["moved"]:
+            sorter.done = done
+            h.app.bump()
+        return {"moved": len(done["moved"]), "groups": len(set(done["moved"].values()))}
+    if action == "undo":
+        done, sorter.done = sorter.done, None
+        if not done:
+            raise HTTPError(409, "There is nothing to undo.")
+        count = grouping.undo(store, done)
+        h.app.bump()
+        return {"count": count}
+    raise HTTPError(400, "Unknown action.")
+
+
 @route("GET", "/api/groups/([0-9a-f]+)")
 def get_group(h, gid):
     store = h.app.store
@@ -2025,6 +2333,7 @@ def snapshot(h):
     views = {cid: app.chat_view(cid, chats=chats, timelines=timelines) for cid in chats}
     return {"state": state, "views": views, "graph": analysis.graph(app.store, chats),
             "persona": settings.get("persona") or DEFAULT_PERSONA,
+            "voices": {p["id"]: personas.voice(p) for p in personas.every(app.store)},
             "writing": quality.WRITING, "about_user": settings.get("about_user") or ""}
 
 
@@ -2118,7 +2427,8 @@ def sync(h):
         thought_for = m.get("thought_for") if isinstance(m.get("thought_for"), (int, float)) else None
         store.add_message(cid, role, content, status=status, model=(model or "")[:200] or None,
                           created_at=stamp(m.get("created_at")), mid=mid, error=error,
-                          thinking=thinking[:MAX_MESSAGE], thought_for=thought_for)
+                          thinking=thinking[:MAX_MESSAGE], thought_for=thought_for,
+                          persona=personas.check_stamp(m.get("persona")) if role == "assistant" else "")
         results[key] = {"ok": True}
         touched.add(cid)
     for e in edits:
@@ -2192,6 +2502,7 @@ def import_backup(h):
                     raise HTTPError(400, "Invalid document in backup.")
                 numbers.add(doc["number"])
     added = skipped = 0
+    personas.restore(store, data)
     for g in data.get("groups") or []:
         if isinstance(g, dict) and isinstance(g.get("id"), str) and ID.match(g["id"]) \
                 and isinstance(g.get("name"), str) and not store.group(g["id"]):
@@ -2229,8 +2540,12 @@ def import_backup(h):
                               model=m.get("model") if isinstance(m.get("model"), str) else None,
                               error=m.get("error") if isinstance(m.get("error"), str) else None,
                               thinking=m["thinking"][:MAX_MESSAGE] if isinstance(m.get("thinking"), str) else "",
-                              thought_for=m.get("thought_for") if isinstance(m.get("thought_for"), (int, float)) else None)
+                              thought_for=m.get("thought_for") if isinstance(m.get("thought_for"), (int, float)) else None,
+                              persona=personas.check_stamp(m.get("persona")) if m["role"] == "assistant" else "")
             ids[m["id"]] = mid
+            said = (council.clean(m.get("activity")) or todo.clean(m.get("activity"))) if m["role"] == "assistant" else ""
+            if said:
+                store.update_message(mid, activity=said)
             if m.get("images"):
                 store._exec("INSERT INTO media VALUES(?,?)", (mid, json.dumps(m["images"])))
             for doc in m.get("documents") or []:
@@ -2261,6 +2576,8 @@ def import_backup(h):
         except (TypeError, ValueError):
             updated = created
         store.update_chat(cid, title_locked=int(bool(c.get("title_locked"))), updated_at=updated,
+                          persona_id=c["persona_id"] if isinstance(c.get("persona_id"), str)
+                          and personas.get(store, c["persona_id"]) else None,
                           group_id=c["group_id"] if isinstance(c.get("group_id"), str) and store.group(c["group_id"])
                           else None)
         added += 1
@@ -2324,7 +2641,7 @@ def chat_pdf(h, cid):
             asked = messages.pop()
             messages.append(dict(run, mid=m["id"], problem=asked["content"], time=asked["time"]))
             continue
-        messages.append(dict(mid=m["id"], who="You" if m["role"] == "user" else "Clanker", time=when, content=m.get("content") or "",
+        messages.append(dict(mid=m["id"], who="You" if m["role"] == "user" else personas.author(m), time=when, content=council.written(m),
                              status="" if m.get("status") in (None, "ok") else str(m["status"])))
     from . import print_pdf
     name = (re.sub(r"[^\w.-]+", "-", chat["title"]).strip("-")[:90] or cid) + ".pdf"
@@ -2355,7 +2672,8 @@ def export_selection(h, ids):
         return {"app": "Automata", "exported_at": now(), "chats": [export_item(store, c, True) for c in chats],
                 "links": [l for l in store.all_links() if l["a"] in selected and l["b"] in selected],
                 "groups": [{"id": g["id"], "name": g["name"], "created_at": g["created_at"]}
-                           for g in store.groups() if g["id"] in groups]}
+                           for g in store.groups() if g["id"] in groups],
+                "personas": [p for p in personas.dump(store)["personas"] if p["id"] in {c["persona_id"] for c in chats}]}
 
 
 @route("GET", "/api/export")
@@ -2367,7 +2685,7 @@ def export(h):
             chats.append(export_item(store, c, h.is_local()))
     return {"exported_at": now(), "app": "Automata", "chats": chats, "links": store.all_links(),
             "groups": [{"id": g["id"], "name": g["name"], "created_at": g["created_at"]} for g in store.groups()],
-            "profiles": [mask(p) for p in store.profiles()]}
+            "profiles": [mask(p) for p in store.profiles()], **personas.dump(store)}
 
 
 # profiles -------------------------------------------------------------------
@@ -2507,14 +2825,13 @@ def paper_table(h,pid=None):
 
 @route("POST", "/api/voice/speak")
 def voice_speak(h):
-    from . import voice
     modes_only(h)
     data=h.body()
     text=_str(data,"text",500,required=True).strip()
     if not text:
         raise HTTPError(400,"Nothing to read.")
     try:
-        audio=voice.synthesize(h.app.data_dir,data.get("voice","lessac"),text,data.get("speed",1))
+        audio=voice.synthesize(h.app.data_dir,data.get("voice") or voice.best(h.app.data_dir),text,data.get("speed",1))
     except (ImportError,OSError,RuntimeError,ValueError) as exc:
         raise HTTPError(400,"Neural speech unavailable. Choose System under Voice settings.") from exc
     h.send_response(200)
@@ -2692,7 +3009,8 @@ SMALL_RULES = ("Answer the user's message directly and naturally. Keep it short 
 
 
 def prompt(store, cid, context, settings, cfg, plan=False, review=False, small=False):
-    rows = [m for m in store.messages(cid) if m["status"] in ("ok", "stopped")
+    everything = store.messages(cid)
+    rows = [m for m in everything if m["status"] in ("ok", "stopped")
             and m["content"].strip() and m["id"] not in context["skip"]]
     if settings.get("context_messages"):
         rows = rows[-settings["context_messages"]:]
@@ -2702,6 +3020,11 @@ def prompt(store, cid, context, settings, cfg, plan=False, review=False, small=F
         else m["content"] + "\n\n[This reply was cut off here by the output limit.]"
         if m["role"] == "assistant" and CUT_OFF in (m.get("context_note") or "")
         else m["content"])) for m in rows]
+    # What the last council said, so its members can be asked about it. The reply holds only the conclusion.
+    met = next((i for i in reversed(range(len(rows))) if '"council"' in (rows[i]["activity"] or "")), None)
+    said = council.recap(rows[met]) if met is not None else ""
+    if said:
+        history[met]["content"] = "<council>\n" + said + "\n</council>\n\nConclusion:\n" + history[met]["content"]
     if rows:
         last_user = next((i for i in reversed(range(len(rows))) if rows[i]["role"] == "user"), None)
         if last_user is not None:
@@ -2720,39 +3043,108 @@ def prompt(store, cid, context, settings, cfg, plan=False, review=False, small=F
     clock = f", local time {stamp:%H:%M}" if timed or not history else ""
     system = context["system"] + (f"\n\n(Background: today is {stamp:%A %d %B %Y}{clock} "
                                   f"{stamp:%Z}. Use this only when the user's question depends on the date or time.)")
-    system += "\n\n" + (SMALL_RULES if small else quality.GUIDE + "\n" + quality.WRITING + "\n" + quality.VISUALS)
+    system += "\n\n" + (SMALL_RULES if small else quality.GUIDE + "\n" + quality.VISUALS + "\n\n" + quality.WRITING)
     if cfg["instructions"]:
         system += "\nUser guardrails:\n" + cfg["instructions"]
     task = store._row("SELECT goal,steps FROM code_tasks WHERE chat_id=?", (cid,))
     if task:
         system += coding.task_prompt(task, plan, review)
-    mark = store._row("SELECT boundary FROM compacted WHERE chat_id=?", (cid,))
-    cutoff = next((i+1 for i,m in enumerate(rows) if mark and m["id"] == mark["boundary"]), 0)
+    system += voids.section(store, cid)
+    mark = store._row("SELECT * FROM compacted WHERE chat_id=?", (cid,))
+    at = next((i for i, m in enumerate(everything) if mark and m["id"] == mark["boundary"]), -1)
+    older = {m["id"] for m in everything[:at + 1]}
+    cutoff = sum(m["id"] in older for m in rows)
     raw = workspace.estimate(system, history)
-    history, count = workspace.compact(system, history, cfg, settings, cutoff)
+    brief = ""
+    if older and not older & context["skip"]:  # it may hold what a left-out message said, so it goes only where all may go
+        brief = compacting.text(mark)
+    history, count = workspace.compact(system, history, cfg, settings, cutoff, brief, mark["keep"] if brief else "")
     return system, history, dict(raw=raw, used=workspace.estimate(system, history), count=count,
                                  budget=workspace.budget(cfg, settings), manual=bool(mark))
 
 
 @route("POST", "/api/chats/([0-9a-f]+)/context")
 def manage_context(h, cid):
-    local_only(h)
-    store = h.app.store
+    """view, compact (`keep`: what must not be lost, `recent`: how many messages stay as they are), stop, save
+    (what was `kept` and the `summary`, edited by the user) and restore."""
+    store, jobs = h.app.store, h.app.compacting
     chat = _chat_or_404(h, cid)
+    if store._row("SELECT 1 x FROM code_tasks WHERE chat_id=?", (cid,)):
+        modes_only(h)
     settings = store.settings()
     profile = store.chat_profile(chat) or store.profile(settings.get("default_profile"))
     if not profile:
         raise HTTPError(400, "Choose a model route first.")
-    action = h.body().get("action")
+    data = h.body()
+    action = data.get("action")
     if action == "compact":
-        rows = [m for m in store.messages(cid) if m["status"] in ("ok", "stopped")]
-        if len(rows) < 2:
-            raise HTTPError(400, "Send a few messages first.")
-        store._exec("INSERT OR REPLACE INTO compacted VALUES(?,?)", (cid, rows[max(0,len(rows)-3)]["id"]))
+        start_compacting(h, cid, chat, profile, settings, data)
+    elif action == "stop":
+        jobs.stop(cid)
+    elif action == "save":
+        kept, summary = (_str(data, k, compacting.KEPT) or "" for k in ("kept", "summary"))
+        if not summary.strip():
+            raise HTTPError(400, "The summary can't be empty. Undo compacting instead.")
+        old = store._row("SELECT keep FROM compacted WHERE chat_id=?", (cid,)) or dict(keep="")
+        try:
+            compacting.fits(dict(old, kept=kept, summary=summary), workspace.budget(workspace.config(settings), settings))
+        except ValueError as exc:
+            raise HTTPError(400, str(exc)) from None
+        if not store._exec("UPDATE compacted SET kept=?, summary=? WHERE chat_id=? AND summary<>''", (kept.strip(), summary.strip(), cid)).rowcount:
+            raise HTTPError(409, "This chat isn't compacted any more.")
+        h.app.bump()
     elif action == "restore":
+        jobs.stop(cid)
         store._exec("DELETE FROM compacted WHERE chat_id=?", (cid,))
-    ctx = analysis.request_context(store, cid, profile)
-    return prompt(store, cid, ctx, settings, workspace.config(settings))[2]
+        h.app.bump()
+    ctx = analysis.request_context(store, cid, profile, personal=h.is_local())
+    return {**prompt(store, cid, ctx, settings, workspace.config(settings))[2], "compacting": jobs.view(cid)}
+
+
+def start_compacting(h, cid, chat, profile, settings, data):
+    store, jobs = h.app.store, h.app.compacting
+    if chat["stay_local"] and not providers.trusted_local(profile):
+        raise HTTPError(400, "This chat stays local, and this route isn't a trusted local one.")
+    if cid in h.app.generations:
+        raise HTTPError(409, "Wait for the reply to finish or stop it first.")
+    keep = (_str(data, "keep", compacting.KEEP) or "").strip()
+    everything = store.messages(cid)
+    skip = analysis.request_context(store, cid, profile, personal=False)["skip"]
+    rows = [m for m in everything if m["status"] in ("ok", "stopped") and m["content"].strip() and m["id"] not in skip]
+    end = len(rows) - compacting.recent(data.get("recent"))
+    before = store._row("SELECT * FROM compacted WHERE chat_id=?", (cid,))
+    since = next((i + 1 for i, m in enumerate(rows) if before and before["summary"] and m["id"] == before["boundary"]), 0)
+    if since and skip & {m["id"] for m in everything[:next(i for i, m in enumerate(everything) if m["id"] == before["boundary"])]}:
+        since = 0  # the earlier summary may hold local-only material, which this route must not see
+    if end < 1:
+        raise HTTPError(400, "There is nothing to compact yet. Send a few messages first.")
+    if end <= since and not keep:
+        raise HTTPError(400, "Everything older is already compacted.")
+    # With something new to keep, look for it in everything again, not only in what came after the last time.
+    end = max(end, since)
+    chosen, boundary = rows[:end] if keep else rows[since:end], rows[end - 1]["id"]
+    before = dict(before) if since else None
+    budget = workspace.budget(workspace.config(settings), settings)
+    if keep and before:
+        before["summary"] = ""
+    window = workspace.config(settings)["window"]
+    options = dict(thinking=False, no_think=True, effort=None, max_tokens=2500, temperature=0.2, auxiliary=True, window=window)
+    if not providers.is_local(profile):
+        options["max_tokens"] = 6000  # models that always think need room for it
+
+    def work(cancel, progress):
+        made = compacting.write(profile, chosen, keep, options, window, before, cancel, progress)
+        compacting.fits(made, budget)
+        with store.transaction():
+            if cancel.is_set() or not store._row("SELECT 1 x FROM messages WHERE id=? AND chat_id=?", (boundary, cid)):
+                raise compacting.Stopped
+            store._exec("INSERT OR REPLACE INTO compacted(chat_id,boundary,keep,kept,summary) VALUES(?,?,?,?,?)",
+                        (cid, boundary, made["keep"], made["kept"], made["summary"]))
+    try:
+        jobs.start(cid, work)
+    except ValueError as exc:
+        raise HTTPError(409, str(exc)) from None
+    h.app.bump()
 
 
 def chat_stats(store, cid, chat, local):
@@ -2773,7 +3165,7 @@ def chat_stats(store, cid, chat, local):
                    urllib.parse.urlparse(providers.base_url(profile)).netloc or profile["kind"])
         ctx = analysis.request_context(store, cid, profile, personal=local)
         system, history, info = prompt(store, cid, ctx, settings, cfg, small=providers.is_small(profile))
-        persona = settings.get("persona") or analysis.DEFAULT_PERSONA
+        persona = personas.chat_voice(store, chat) or settings.get("persona") or analysis.DEFAULT_PERSONA
         private = bool(chat["stay_local"] or ctx.get("derived"))
         tools = workspace.capabilities(cfg, private)
         missing = workspace.unavailable(cfg, private) if local else {}
@@ -2793,7 +3185,9 @@ def chat_stats(store, cid, chat, local):
         ]
         used = sum(t for _, _, t in parts)
         window = cfg["window"]
-        context = dict(window=window, budget=info["budget"], used=used, compacted=info["count"],
+        mark = store._row("SELECT keep, kept, summary FROM compacted WHERE chat_id=?", (cid,))
+        context = dict(window=window, budget=info["budget"], used=used, compacted=info["count"], raw=info["raw"],
+                       auto=cfg["auto"], threshold=cfg["threshold"], brief=mark if mark and mark["summary"] else None,
                        manual=info["manual"], reserved=max(0, window - info["budget"]),
                        parts=[dict(key=k, label=label, tokens=t) for k, label, t in parts])
     rows = store._rows("SELECT stats, model, created_at FROM messages WHERE chat_id=? AND role='assistant' "
@@ -2834,7 +3228,10 @@ def chat_stats(store, cid, chat, local):
 @route("GET", "/api/chats/([0-9a-f]+)/stats")
 def get_chat_stats(h, cid):
     chat = _chat_or_404(h, cid)
-    return chat_stats(h.app.store, cid, chat, h.is_local())
+    out = chat_stats(h.app.store, cid, chat, h.is_local())
+    if out["context"]:
+        out["context"].update(compacting=h.app.compacting.view(cid), compact_error=h.app.compacting.errors.get(cid))
+    return out
 
 
 @route("POST", "/api/approval")
@@ -2908,6 +3305,46 @@ def manage_connectors(h):
     local_only(h)
     try:
         return {"items": h.app.connectors.change(h.app.store, h.body())}
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("GET", "/api/voids")
+@route("POST", "/api/voids")
+def manage_dots(h):
+    local_only(h)  # a void works by itself and reads connectors, so only this PC sets one up
+    try:
+        return voids.change(h.app, h.body()) if h.command == "POST" else voids.view(h.app)
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("POST", "/api/pointer")
+def screen_helper(h):
+    local_only(h)
+    data = h.body()
+    action = data.get("action")
+    try:
+        if action == "press":
+            h.app.pointer.press()
+        elif action == "close":
+            h.app.pointer.hide()
+        elif action == "settings":
+            if not pointer.configure(h.app.store, data)["on"]:
+                h.app.pointer.hide()
+                h.app.pointer.overlay.close()
+        else:
+            raise ValueError("Unknown action.")
+        return pointer.view(h.app.store)
+    except ValueError as exc:
+        raise HTTPError(400, str(exc)) from None
+
+
+@route("POST", "/api/marketplace")
+def search_marketplace(h):
+    local_only(h)
+    try:
+        return marketplace.search(h.body().get("query"))
     except ValueError as exc:
         raise HTTPError(400, str(exc)) from None
 
@@ -3047,6 +3484,8 @@ REPLY_SETTINGS = {
     "about_user": _opt_text(4000),
     "auto_summary": _flag,
     "auto_title": _flag,
+    "auto_group": _flag,
+    "predict_next": _flag,
     "summary_profile": _route,
     "summary_model": _opt_text(200),
     "context_messages": lambda v, s: _opt_number(0, 1000, int)(v, s) or 0,

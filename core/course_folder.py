@@ -149,7 +149,7 @@ def take(courses, root, path, size, at, cid=None, profile=None, options=None, st
     if not file.resolve().is_relative_to(Path(root).resolve()):
         return {**record, "state": "failed", "note": "it is outside the folder"}
     try:
-        parts, skipped = course_import.read(file, Path(path).name)
+        parts, skipped = course_import.read(file, Path(path).name, stop=stop, reader=learn.handwriting(store, profile))
     except course_import.BAD_FILE as exc:
         return {**record, "state": "failed", "note": course_import.reason(exc)[:200], "materials": old.get("materials", []), "course": old.get("course", "")}
     record["codes"] = [list(c) for c in sorted(course_import.codes(readable(parts[0][1][:600])))][:4]

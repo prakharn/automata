@@ -61,6 +61,8 @@ def files(hub, store, course, connector, remote):
         row = dict(id=f["id"], **{k: str(f.get(k) or "")[:240] for k in ("name", "section", "item", "folder")},
                    **{k: f[k] if isinstance(f.get(k), int) else 0 for k in ("size", "modified")})
         old = known.get(row["id"])
+        if old and "Run OCR on it first" in old.get("error", "") and not old.get("materials"):
+            old = None  # refused by versions that didn't read long scans; offer it again
         if old:
             row["state"] = ("passed" if old.get("passed") == row["modified"]
                             else "removed" if old.get("materials") and not present.intersection(old["materials"])
@@ -75,13 +77,13 @@ def files(hub, store, course, connector, remote):
     return rows
 
 
-def read(path, name):
+def read(path, name, progress=None, stop=None, reader=None):
     """[(name, text, scanned, size)] and skipped notes for one downloaded file."""
     size = path.stat().st_size
     learn.size_check("Textbook", size)
     raw = path.read_bytes()
     if Path(name).suffix.lower() not in learn.ARCHIVES:
-        body, scanned = learn.extract(name, raw, auto=True)
+        body, scanned = learn.extract(name, raw, auto=True, progress=progress, stop=stop, reader=reader)
         return [(name, body, scanned, size)], []
     parts, skipped = [], []
     members, notes = learn.unpack_archive(name, raw)
@@ -92,9 +94,11 @@ def read(path, name):
         try:
             if Path(member).suffix.lower() in learn.ARCHIVES:
                 raise ValueError("archives inside archives are skipped")
-            body, scanned = learn.extract(member, data, auto=True)
+            body, scanned = learn.extract(member, data, auto=True, progress=progress, stop=stop, reader=reader)
             parts.append((label, body, scanned, len(data)))
         except BAD_FILE as exc:
+            if stop is not None and stop.is_set():
+                raise
             skipped.append(f"{label}: {reason(exc)}")
     if not parts:
         raise ValueError("; ".join(skipped[:2]) or "The archive has no readable files.")
@@ -178,16 +182,24 @@ def background(courses, cid, stop, task, then=None):
 
 def run(courses, hub, cid, connector, remote, rows, profile, stop, progress):
     store, items, skipped, seen, refused = courses.store, [], [], {}, 0
+    by_model = learn.handwriting(store, profile)
+
+    def reader(picture, stop=None):  # show pieces of each page as it is read
+        text = by_model(picture, stop)
+        courses.found(cid, (row["name"], text))
+        return text
     for i, row in enumerate(rows, 1):
         if stop.is_set():
             break
-        progress(f"Reading {i} of {len(rows)}: {row['name']}")
+        reading = f"Reading {i} of {len(rows)}: {row['name']}"
+        progress(reading)
         try:
             got = hub.materials(store, connector, "materials_download", dict(courseid=remote, fileid=row["id"]), stop)
             path = Path(str(got.get("path") or ""))
             if not path.is_absolute() or not path.is_file():
                 raise ValueError("the connector didn't save the file")
-            parts, notes = read(path, row["name"])
+            parts, notes = read(path, row["name"], lambda note: progress(f"{reading} · {note}"), stop, by_model and reader)
+            courses.found(cid, *((name, body[:200_000]) for name, body, _, _ in parts[:60]))
         except ConnectorError as exc:
             if stop.is_set():
                 break
@@ -197,6 +209,8 @@ def run(courses, hub, cid, connector, remote, rows, profile, stop, progress):
             skipped.append(f"{row['name']}: {exc}")
             continue  # not remembered, so the next check offers it again
         except BAD_FILE as exc:
+            if stop.is_set():
+                break  # not remembered, so the next check offers it again
             skipped.append(f"{row['name']}: {reason(exc)}")
             seen[row["id"]] = dict(modified=row["modified"], error=reason(exc)[:200], materials=[])
             continue
@@ -246,6 +260,7 @@ def run(courses, hub, cid, connector, remote, rows, profile, stop, progress):
 # -- finding a course's sources --------------------------------------------
 
 CODE = re.compile(r"\b([A-Z]{2,5}(?:\s*/\s*[A-Z]{2,5})*)?[\s_-]*([A-Z]\d{3})[A-Z]?\b")
+BARE = re.compile(r"\b([A-Z]{2,5})[\s_-]*(\d{3})\b")  # a code typed without its letter: "math 343" for MATH F343
 MINOR = {"introduction", "intro", "to", "and", "of", "the", "for", "in", "a", "an", "on", "course", "with", "i", "ii", "iii"}
 
 
@@ -258,9 +273,20 @@ def _tokens(name):
     return [w for w in learn._words(re.sub(CODE, " ", name)).split() if w not in MINOR and not w.isdigit()]
 
 
+def _slip(a, b):
+    """One extra, missing or swapped letter in a long word, such as "differrential". A different
+    letter doesn't count: macroeconomics isn't microeconomics."""
+    short, long = sorted((a, b), key=len)
+    if len(short) < 7 or short[0] != long[0]:
+        return False
+    if len(long) == len(short) + 1:
+        return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
+    return len(long) == len(short) and any(a[:i] + a[i + 1] + a[i] + a[i + 2:] == b for i in range(len(a) - 1))
+
+
 def _same(a, b):
     short, long = sorted((a, b), key=len)
-    return a == b or (len(short) >= 4 and long.startswith(short))
+    return a == b or (len(short) >= 4 and long.startswith(short)) or _slip(a, b)
 
 
 def _initials(words, text):
@@ -276,8 +302,13 @@ def matches(names, label):
         ours = codes(name)
         if any(n == m and (not d or not e or d == e) for d, n in ours for e, m in theirs):
             return True
+        bare = set(BARE.findall(name.upper()))  # before the next check, which reads MATH343 as MAT H343
+        if any(n[1:] == digits and (not d or d == dept) for dept, digits in bare for d, n in theirs):
+            return True
         if ours and theirs:
             continue  # both have codes and they differ
+        if bare and all(w.upper() in {dept for dept, _ in bare} for w in _tokens(name)):
+            continue  # "math" alone would fit every maths folder
         want, got = _tokens(name), _tokens(label)
         strong = sum(any(_same(w, g) for g in got) for w in want)
         if strong and (strong == len(want) or strong >= 2 and all(  # "Computer Science" as "COMPUTER SC"
@@ -293,11 +324,13 @@ def ask_matches(profile, name, options):
     if not profile or not options:
         return []
     goal = ("Which of these numbered course or folder names hold material for the given university course? "
-            "Include nicknames and abbreviations. Leave out other courses, even related ones. Return an empty list if none fit.")
-    data = dict(course=name, names={i: o["name"] for i, o in enumerate(options)})
+            "Include nicknames and abbreviations, but check what each one stands for. "
+            "If a folder fits, give only that folder, not the ones inside it. "
+            "Leave out other courses, even related ones. Return an empty list if none fit.")
+    data = dict(course=name, names={i: o["name"] for i, o in enumerate(options[:400])})
     try:
         answer = learn.generate(profile, goal, learn.obj(matches=learn.array(learn.INT)), learn.json.dumps(data, ensure_ascii=False),
-                                options=learn._fast_json_options(profile))
+                                options={"effort": "low"})  # without thinking it took PoE for PDE
         picked = {n for n in learn.items(answer, "matches") if isinstance(n, int) and 0 <= n < len(options)}
     except (providers.ProviderError, ValueError, TypeError, AttributeError):
         return []
@@ -342,7 +375,7 @@ def find(hub, store, name, profile=None, progress=lambda message: None):
     problems += trouble
     folders = [o for o in options if matches(names, o["path"].rsplit("/", 1)[-1])]
     if not folders and options:
-        folders = ask_matches(profile, " / ".join(names), [o for o in options if o["path"].count("/") <= 4][:400])
+        folders = ask_matches(profile, " / ".join(names), [o for o in options if o["path"].count("/") <= 4])
     top = [f for f in folders if not any(f is not g and f["path"].startswith(g["path"] + "/") for g in folders)]
     found += [dict(connector=f["connector"], id=f["id"], name=f["name"]) for f in top[:12]]
     words = {f"{d} {n}".strip() for one in names for d, n in codes(one)}

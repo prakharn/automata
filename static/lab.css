@@ -34,9 +34,10 @@
 .mini-core{width:31px;height:31px;display:inline-grid;place-items:center;position:relative;flex:none;animation:mini-drift 4s ease-in-out var(--delay) infinite}
 .mini-core i{width:26px;height:24px;display:grid;place-items:center;border-radius:48% 48% 43% 43%;background:radial-gradient(circle at 30% 16%,#fff,hsl(var(--h) 42% 78%) 55%,hsl(var(--h) 35% 45%));box-shadow:inset 0 -2px 2px #0003;position:relative}
 .mini-core i:before{content:'';position:absolute;width:4px;height:4px;background:hsl(var(--h) 70% 55%);border-radius:50%;top:-5px;left:12px}
-.mini-core b{font:700 9px/1 monospace;letter-spacing:-1px;color:#fff;background:#202226;padding:2px 4px;border-radius:7px;animation:mini-blink 5s var(--delay) infinite}
+.mini-core b{display:block;color:#fff;background:#202226;padding:2px 3px;border-radius:7px;animation:mini-blink 5s var(--delay) infinite}
+.mini-core svg{display:block;width:16px;height:8px}
 .mini-core.working{animation:mini-hop 1.25s ease-in-out infinite}
-.mini-core.working:after{content:'✦';position:absolute;top:-10px;right:-3px;color:var(--violet-ink);animation:mini-spark .9s alternate infinite}
+.mini-core.working:after{content:'';position:absolute;top:-6px;right:-3px;width:10px;height:10px;background:var(--violet-ink);clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);animation:mini-spark .9s alternate infinite}
 @keyframes mini-drift{50%{transform:translateY(-3px) rotate(6deg)}}
 @keyframes mini-hop{0%,100%{transform:rotate(-12deg)}40%{transform:translateY(-6px) rotate(9deg)}80%{transform:scale(1.09,.9)}}
 @keyframes mini-blink{0%,44%,49%,100%{transform:scaleY(1)}46%{transform:scaleY(.16)}}

@@ -1,6 +1,6 @@
 """Markdown to PDF with the standard library alone, in Automata's own look.
 
-Clanker's pdf tool and "Export chat → PDF" both use this. It lays out headings, paragraphs,
+Automata's pdf tool and "Export chat → PDF" both use this. It lays out headings, paragraphs,
 lists, quotes, code blocks, tables, rules and page breaks on A4, with page numbers and
 clickable links, on the app's bone paper and grid. The app's own fonts are embedded
 (Cormorant for titles, Space Grotesk for text, IBM Plex Mono for code and labels), cut down
@@ -916,7 +916,7 @@ def render(markdown: str, title: str = "", when: dt.datetime | None = None, pape
 
 
 def transcript(title: str, messages: list[dict], when: dt.datetime | None = None, paper: str = "bone") -> tuple[bytes, int, int]:
-    """A chat as a PDF. Each message has who ("You" or "Clanker"), status ("" when fine), time and content."""
+    """A chat as a PDF. Each message has who ("You" or "Automata"), status ("" when fine), time and content."""
     count = f"{len(messages)} message{'s' if len(messages) != 1 else ''}"
     parsed = [("title", title, ["Automata", "Transcript", _day(when or dt.datetime.now()), count])]
     for n, m in enumerate(messages):

@@ -2,6 +2,9 @@ package dev.automata.app.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -9,11 +12,24 @@ import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 data class ConnectionConfig(
     val baseUrl: String,
     val pairCode: String = "",
+    /** The PC's other addresses, such as its Tailscale one. */
+    val alternates: List<String> = emptyList(),
 ) {
+    val addresses: List<String>
+        get() = (listOf(baseUrl) + alternates).distinct()
+
+    /** The same PC, opened through another of its addresses. */
+    fun at(address: String): ConnectionConfig =
+        copy(baseUrl = address, alternates = addresses - address)
+
     val pairUrl: String
         get() = if (pairCode.isNotBlank()) {
             "$baseUrl/pair?code=${URLEncoder.encode(pairCode, "UTF-8")}"
@@ -35,6 +51,7 @@ sealed interface ProbeResult {
 
 object ConnectionParser {
     const val DEFAULT_REMOTE_PORT = 8786
+    private const val MAX_ALTERNATES = 6
 
     fun parse(rawInput: String, extraCode: String = ""): Result<ConnectionConfig> {
         val trimmed = rawInput.trim()
@@ -67,26 +84,22 @@ object ConnectionParser {
             append(scheme).append("://").append(formattedHost)
             if (port != -1) append(':').append(port)
         }
-        val queryCode = extractQueryParam(uri.rawQuery, "code")
+        val queryCode = queryParams(uri.rawQuery, "code").firstOrNull()
         val pairCode = queryCode?.takeIf { it.isNotBlank() } ?: extraCode.trim()
-        return Result.success(ConnectionConfig(baseUrl = baseUrl, pairCode = pairCode))
+        // Each "alt" is a plain address, so this goes one level deep.
+        val alternates = queryParams(uri.rawQuery, "alt").take(MAX_ALTERNATES)
+            .mapNotNull { parse(it.substringBefore('?')).getOrNull()?.baseUrl }
+            .distinct() - baseUrl
+        return Result.success(ConnectionConfig(baseUrl, pairCode, alternates))
     }
 
     private fun isNumericLanHost(host: String): Boolean =
         host.all { it.isDigit() || it == '.' || it == ':' }
 
-    private fun extractQueryParam(rawQuery: String?, name: String): String? {
-        if (rawQuery.isNullOrBlank()) return null
-        for (pair in rawQuery.split('&')) {
-            val eq = pair.indexOf('=')
-            val key = if (eq >= 0) pair.substring(0, eq) else pair
-            if (URLDecoder.decode(key, "UTF-8") == name) {
-                val value = if (eq >= 0) pair.substring(eq + 1) else ""
-                return URLDecoder.decode(value, "UTF-8")
-            }
-        }
-        return null
-    }
+    private fun queryParams(rawQuery: String?, name: String): List<String> =
+        rawQuery.orEmpty().split('&')
+            .filter { URLDecoder.decode(it.substringBefore('='), "UTF-8") == name }
+            .map { URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
 }
 
 class ConnectionStore(context: Context) {
@@ -96,7 +109,8 @@ class ConnectionStore(context: Context) {
         val base = prefs.getString(KEY_BASE_URL, null)?.trim().orEmpty()
         if (base.isEmpty()) return null
         val code = prefs.getString(KEY_PAIR_CODE, "").orEmpty()
-        return ConnectionConfig(baseUrl = base, pairCode = code)
+        val alternates = prefs.getString(KEY_ALTERNATES, "").orEmpty().lines().filter { it.isNotBlank() }
+        return ConnectionConfig(base, code, alternates)
     }
 
     fun save(config: ConnectionConfig) {
@@ -107,6 +121,7 @@ class ConnectionStore(context: Context) {
         prefs.edit()
             .putString(KEY_BASE_URL, config.baseUrl)
             .putString(KEY_PAIR_CODE, config.pairCode)
+            .putString(KEY_ALTERNATES, config.alternates.joinToString("\n"))
             .putString(KEY_RECENT, history.joinToString("\n"))
             .apply()
     }
@@ -122,6 +137,7 @@ class ConnectionStore(context: Context) {
     companion object {
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_PAIR_CODE = "pair_code"
+        private const val KEY_ALTERNATES = "alternates"
         private const val KEY_RECENT = "recent_hosts"
     }
 }
@@ -154,7 +170,7 @@ suspend fun probeServer(config: ConnectionConfig): ProbeResult = withContext(Dis
                 } else {
                     ProbeResult.Failed(
                         "PC answered at ${config.hostLabel}, but a pairing code is required. " +
-                            "Copy the full /pair?code=... link from Settings → Phone access."
+                            "Scan the code in Settings → Phone access on the PC."
                     )
                 }
             }
@@ -174,4 +190,61 @@ suspend fun probeServer(config: ConnectionConfig): ProbeResult = withContext(Dis
     } finally {
         conn?.disconnect()
     }
+}
+
+/** What the paired PC answers to [nonce]: only something that knows the pairing code can compute it. */
+internal fun pairProof(code: String, nonce: String): String {
+    val mac = Mac.getInstance("HmacSHA256")
+    mac.init(SecretKeySpec(code.toByteArray(), "HmacSHA256"))
+    return mac.doFinal("automata-pair:$nonce".toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * Whether the paired PC answers at this address. On another Wi-Fi, some other device can have the PC's
+ * home address, and it must not be sent the pairing code.
+ */
+private suspend fun isPairedPc(config: ConnectionConfig): Boolean = withContext(Dispatchers.IO) {
+    val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    var conn: HttpURLConnection? = null
+    try {
+        conn = (URL("${config.baseUrl}/pair/check?n=$nonce").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 3000
+            instanceFollowRedirects = false
+        }
+        if (conn.responseCode != 200) return@withContext false
+        val body = ByteArray(512)
+        val length = conn.inputStream.use { it.read(body) }.coerceAtLeast(0)
+        val proof = Regex("\"proof\"\\s*:\\s*\"([0-9a-f]{64})\"").find(String(body, 0, length))?.groupValues?.get(1)
+        proof != null && MessageDigest.isEqual(proof.toByteArray(), pairProof(config.pairCode, nonce).toByteArray())
+    } catch (_: IOException) {
+        false
+    } finally {
+        conn?.disconnect()
+    }
+}
+
+/** Addresses that also work away from home come first, and HTTPS before those. */
+internal fun preferred(addresses: List<String>): List<String> = addresses.sortedBy {
+    when {
+        it.startsWith("https://") -> 0
+        it.startsWith("http://100.") -> 1
+        else -> 2
+    }
+}
+
+/** The PC at the best of its addresses that answers, or null. */
+suspend fun findPc(config: ConnectionConfig): ConnectionConfig? {
+    if (config.pairCode.isBlank()) return null
+    return coroutineScope {
+        preferred(config.addresses).map { address ->
+            async { config.at(address).takeIf { isPairedPc(it) } }
+        }.awaitAll().firstOrNull { it != null }
+    }
+}
+
+/** Opening the app: stay on the address used last while it works, since the page's saved data belongs to it. */
+suspend fun reconnect(config: ConnectionConfig): ConnectionConfig = when {
+    config.alternates.isEmpty() || isPairedPc(config) -> config
+    else -> findPc(config) ?: config
 }

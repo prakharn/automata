@@ -252,7 +252,8 @@ async function automata(page) {
   await page.setViewportSize({width:375,height:800});
   await page.click('#choose');
   await page.locator('#core').waitFor();
-  await page.click('#settingsbtn');
+  await page.click('#choose');  // on a phone, Settings is in the drawer
+  await page.click('#drawer-foot [data-act=settings]');
   await page.getByRole('button',{name:'Memory',exact:true}).click();
   await page.getByRole('button',{name:'Open knowledge graph'}).click();
   await page.locator('#map').waitFor();

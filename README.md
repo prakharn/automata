@@ -40,7 +40,7 @@ Try asking *“What did we decide about offline access, and what’s still open?
 
 | Command | What happens |
 | --- | --- |
-| `/goal Fix the signal gain` | Save the objective across turns. |
+| `/goal Fix the signal gain` | Keep working until a check agrees the goal is reached. |
 | `/map` | Explore how files and their dependencies connect. |
 | `/plan` | Investigate and draft an editable checklist before changing files. |
 | `/build` | Work through the plan and check changes. |
@@ -116,7 +116,7 @@ Open **Model routes → Model install manager** to inspect your hardware, compar
 | OpenAI-compatible | Your server’s `/v1` URL, including llama.cpp, LM Studio, or vLLM |
 | Claude | Anthropic API key |
 
-Select the route below the message box. Try *“Explain why averaging four independent measurements halves the standard deviation.”*
+Select the model in the message box. Try *“Explain why averaging four independent measurements halves the standard deviation.”*
 
 ## Make it yours
 
@@ -125,7 +125,7 @@ Select the route below the message box. Try *“Explain why averaging four indep
 
 Choose settings independently for Workspace, Code, Research Lab, and Learn. In **Teacher review**, a student drafts an answer, a teacher critiques it, and the student revises. In **Council**, independent models and personas answer before a final synthesis. These workflows use extra model calls.
 
-Review and edit what Automata remembers about you in Settings. Use the skill and add-on managers to customize the tools available to your models. Connect MCP programs under **Settings → Add-ons → Connectors**.
+Review and edit what Automata remembers about you in Settings. Use the skill and add-on managers to customize the tools available to your models. Find and connect MCP programs under **Settings → Add-ons → Connectors**.
 
 </details>
 
@@ -143,7 +143,7 @@ The browser can keep signed-in sessions and fill forms. `/use https://example.or
 <details>
 <summary><b>Voice, phone access, and exports</b></summary>
 
-Use the microphone for voice conversations and **Read aloud** for spoken answers. Pair a phone over Wi-Fi or Tailscale using a one-time link. Away mode lets you work while your PC is off and sync later.
+Use the microphone for voice conversations and **Read aloud** for spoken answers. To use your phone, turn on **Settings → Phone access** and scan the code with the [Android app](https://github.com/prakharn/automata/releases/latest). The same page sets up Tailscale for use away from home. Away mode lets you work while your PC is off and sync later.
 
 Export chats as Markdown, PDF, or JSON. Use JSON for chat backups. A chat export does not replace a backup of the whole data directory.
 
@@ -184,8 +184,13 @@ The default database is `.data/automata.db` beside the app on Linux and macOS, o
 | `automata.py`, `core/server.py`, `core/store.py` | Startup, HTTP API, streaming, persistence |
 | `core/providers.py`, `core/roles.py`, `core/swarm.py` | Model routes and collaboration |
 | `core/workspace.py`, `core/research.py` | Tool calls and web research |
+| `core/grouping.py` | Sorting chats into groups |
+| `core/compacting.py` | Summaries of long chats, and what must stay in them |
 | `core/coding.py`, `core/verification.py`, `core/ui_checks.py` | Projects, test commands, browser checks |
 | `core/connectors.py` | Tools from connected MCP programs |
+| `core/marketplace.py` | Connector search in the MCP Registry |
+| `core/voids.py` | Void: scheduled, read-only background assistants |
+| `core/pointer.py`, `desktop/` | Void on the desktop: ask about the screen, answers beside the cursor |
 | `core/lab.py`, `core/papers.py` | Research rounds, paper selection, citations |
 | `core/learn.py` | Course maps, practice, spaced review |
 | `core/course_import.py` | Finds and imports course files from connected sources |

@@ -94,6 +94,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="automata-test-")
         self.app = App(self.dir, 0)
+        self.app.store.set_setting("predict_next", False)  # tests/test_next_message.py turns it on
         self.app.start()
         self.c = Client(self.app.port)
 
@@ -481,7 +482,7 @@ class SyncTest(Base):
         self.assertEqual(snap["state"]["profiles"], [])
         self.assertEqual(len(snap["views"][cid]["messages"]), 2)
         self.assertTrue(snap["graph"]["nodes"])
-        self.assertIn("Clanker", snap["persona"])
+        self.assertIn("Automata", snap["persona"])
 
     def test_sync_applies_away_work_once(self):
         p = self.route()

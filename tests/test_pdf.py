@@ -220,7 +220,7 @@ class ServingTests(Base):
             text = text_of(data)
             self.assertIn("YOU", text)  # speaker names are small uppercase labels, as in the app
             self.assertIn("Hello there", text)
-            self.assertIn("CLANKER", text)
+            self.assertIn("AUTOMATA", text)
         r = urllib.request.Request(f"http://127.0.0.1:{self.app.port}/api/chats/{cid}/pdf?paper=white",
                                    headers={"X-Automata": "1"})
         with urllib.request.urlopen(r) as resp:

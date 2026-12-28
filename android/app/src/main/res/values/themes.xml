@@ -2,8 +2,9 @@
 <resources>
 
     <style name="Theme.Automata" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0C0D0F</item>
-        <item name="android:statusBarColor">#0C0D0F</item>
-        <item name="android:navigationBarColor">#0C0D0F</item>
+        <item name="android:windowBackground">#E4E1D5</item>
+        <item name="android:statusBarColor">#E4E1D5</item>
+        <item name="android:navigationBarColor">#E4E1D5</item>
+        <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

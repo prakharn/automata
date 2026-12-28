@@ -7,13 +7,13 @@ import re
 from collections import Counter
 from itertools import combinations
 
-from . import memory, providers, extensions, user_profile
+from . import memory, personas, providers, extensions, user_profile
 from .store import DEFAULT_PERSONA
 
 # ----------------------------------------------------------------- prompts
 ANALYSIS_SYSTEM = (
     "You maintain the reading view of a chat workspace. You read one conversation between "
-    "the user and an AI companion called Clanker, plus the user's notepad for that chat, and "
+    "the user and an AI assistant, plus the user's notepad for that chat, and "
     "describe it for someone reopening it later. Write plainly and concretely, from what BOTH "
     "speakers actually said. Never invent facts. Reply with one JSON object only."
 )
@@ -45,7 +45,7 @@ SCHEMA = {
 
 INSTRUCTIONS = """Return JSON with exactly these keys:
 - "title": 2 to 4 words naming the conversation (no quotes, no trailing period).
-- "summary": 1 or 2 sentences (max 45 words) on where the conversation stands, covering what the user wanted and what Clanker answered.
+- "summary": 1 or 2 sentences (max 45 words) on where the conversation stands, covering what the user wanted and what the assistant answered.
 - "events": the key moments in order, 2 to {max_events} items. Each has "title" (2 to 6 words), "detail" (one sentence, max 22 words), "source" (the id of the single message where that moment starts, like "m3") and "topic" (one of your topic labels).
 - "topics": 1 to 8 subjects discussed. Each has "label" (1 to 3 words, Title Case, general enough to recur in other chats, e.g. "Model Access") and "sources" (message ids, or "note" if it comes from the notepad).
 - "decisions": 0 to 6 things the user decided or settled on. Each has "label" (max 10 words), "source" (a message id or "note") and "topic" (one of your topic labels).
@@ -77,9 +77,9 @@ NOTE_INSTRUCTIONS = """This is the user's notepad for a conversation. Return JSO
 - "topics": 0 to 6 subjects in the notepad. Each has "label" (1 to 3 words, Title Case) and "sources": ["note"].
 - "decisions": 0 to 6 things the notepad records as decided. Each has "label" (max 10 words), "source": "note" and "topic"."""
 
-OVERVIEW_INSTRUCTIONS = """Below are the key moments of a long conversation between the user and Clanker, in order, followed by its most recent messages. Return JSON with exactly these keys:
+OVERVIEW_INSTRUCTIONS = """Below are the key moments of a long conversation between the user and an AI assistant, in order, followed by its most recent messages. Return JSON with exactly these keys:
 - "title": 2 to 4 words naming the conversation (no quotes, no trailing period).
-- "summary": 1 or 2 sentences (max 45 words) on where the conversation stands now, covering what the user wanted and what Clanker answered."""
+- "summary": 1 or 2 sentences (max 45 words) on where the conversation stands now, covering what the user wanted and what the assistant answered."""
 
 # Long chats are read in sections so nothing is skipped; long messages are split into parts.
 SECTION_BUDGET = 16000  # characters of transcript per request
@@ -200,7 +200,7 @@ def _section_text(section: dict) -> tuple[str, dict]:
             aliases[alias_of[mid]] = mid
     for ctx, its in ((True, section["context"]), (False, section["items"])):
         for it in its:
-            who = "User" if it["msg"]["role"] == "user" else "Clanker"
+            who = "User" if it["msg"]["role"] == "user" else "Assistant"
             part = f" (part {it['part']} of {it['parts']})" if it["parts"] > 1 else ""
             tag = " (context)" if ctx else ""
             lines.append(f"[{alias_of[it['msg']['id']]}] {who}{part}{tag}: {it['text'].strip()}")
@@ -223,7 +223,7 @@ def overview_prompt(events: list[dict], messages: list[dict]) -> str:
     moments = "\n".join(f"- {e['title']}: {e['short']}" for e in events[-150:]) or "(none yet)"
     tail, size = [], 0
     for m in reversed(eligible(messages)):
-        line = f"{'User' if m['role'] == 'user' else 'Clanker'}: {m['content'].strip()[:1500]}"
+        line = f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content'].strip()[:1500]}"
         if size + len(line) > 6000:
             break
         tail.append(line)
@@ -561,20 +561,20 @@ def refresh_suggestions(store) -> int:
 
 
 # ------------------------------------------------------------------ prompt
-def request_context(store, cid: str, profile: dict, *, personal=True) -> dict:
+def request_context(store, cid: str, profile: dict, *, personal=True, voice=None) -> dict:
     """Everything that goes with a reply request, filtered by the stay-local policy.
 
     Returns the system prompt, which history messages to leave out, which protected chats'
     material is included (so the reply can be tracked as carrying it), and a plain note of
-    what was left out for the user."""
+    what was left out for the user. `voice` answers as another persona than the chat's own."""
     settings = store.settings()
     trusted = providers.trusted_local(profile)
     protected = protected_ids(store)
-    parts = [settings.get("persona") or DEFAULT_PERSONA]
+    chat = store.chat(cid)
+    parts = [voice or personas.chat_voice(store, chat) or settings.get("persona") or DEFAULT_PERSONA]
     if settings.get("about_user"):
         parts.append("What the user wants you to know about them:\n<about_user>\n"
                      + settings["about_user"][:4000] + "\n</about_user>")
-    chat = store.chat(cid)
     note = store.note(cid)["body"].strip()
     if note and (trusted or not chat["stay_local"]):
         parts.append("The user keeps a notepad for this chat. Consult it when it's relevant; "

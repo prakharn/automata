@@ -87,6 +87,19 @@ CREATE TABLE IF NOT EXISTS messages(
   status TEXT NOT NULL DEFAULT 'ok',
   error TEXT
 );
+CREATE TABLE IF NOT EXISTS voids(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, job TEXT NOT NULL,
+  chat_id TEXT REFERENCES chats(id) ON DELETE SET NULL, profile_id TEXT,
+  web INTEGER NOT NULL DEFAULT 1, calendar INTEGER NOT NULL DEFAULT 0, connectors TEXT NOT NULL DEFAULT '[]',
+  schedule TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, notes TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL, last_at REAL, fails INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS void_runs(
+  id TEXT PRIMARY KEY, void_id TEXT NOT NULL REFERENCES voids(id) ON DELETE CASCADE,
+  at REAL NOT NULL, ended REAL, status TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+  activity TEXT NOT NULL DEFAULT '[]', message_id TEXT, seen INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS void_runs_void ON void_runs(void_id, at);
 CREATE TABLE IF NOT EXISTS papers(
  id TEXT PRIMARY KEY, project TEXT COLLATE NOCASE NOT NULL, filename TEXT NOT NULL,
  title TEXT NOT NULL, digest TEXT NOT NULL, content BLOB NOT NULL,
@@ -218,17 +231,22 @@ CREATE TABLE IF NOT EXISTS groups(
   name TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS personas(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, about TEXT NOT NULL, brief TEXT NOT NULL,
+  profile_id TEXT, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pictures(id TEXT PRIMARY KEY, data BLOB NOT NULL, version INTEGER NOT NULL);
 """
 
 DEFAULT_PERSONA = (
-    "You are Clanker, the companion inside Automata, a workspace where the user keeps "
-    "long-running conversations. You are a cool, self-assured night-shift radio operator "
-    "with dry wit. Be clear, helpful and as detailed as the question requires. Use Markdown when it helps."
+    "You are Automata, the assistant in a workspace where the user keeps long-running conversations. "
+    "Be warm, clear and straightforward, like a friend who knows the subject well."
 )
 
 DEFAULT_SETTINGS = {
     "workspace": {},
     "connectors": [],          # MCP programs and the tools they offered when added (core/connectors.py)
+    "pointer": {},             # Void on the desktop (core/pointer.py)
     "learn_sources": {},       # Drive folders, checks and notifications (core/study_plan.py)
     "swarm": {},
     "roles": {},
@@ -239,10 +257,12 @@ DEFAULT_SETTINGS = {
     "remote_port": None,
     "remote_token": None,
     "memory_use": True, "memory_learn": True, "memory_cloud": False,
-    "about_user": None,        # appended to Clanker's instructions, like "custom instructions" elsewhere
+    "about_user": None,        # appended to the instructions, like "custom instructions" elsewhere
     "user_profile": None,      # {text, built_at, ...}: written from chat summaries (core/user_profile.py)
     "auto_summary": True,      # write summaries/timelines after replies (off: only on request)
     "auto_title": True,        # let summaries rename chats
+    "auto_group": False,       # file chats into groups after their summary (core/grouping.py)
+    "predict_next": True,      # guess the user's next message after a reply (core/next_message.py)
     "summary_profile": None,   # None: each chat's own route; otherwise this route (+ summary_model)
     "summary_model": None,
     "context_messages": 0,     # how many recent messages go to the model (0: all)
@@ -291,12 +311,16 @@ class Store:
             self.db.execute("PRAGMA foreign_keys=ON")
             if path != ":memory:":
                 self.db.execute("PRAGMA journal_mode=WAL")
+            if self._row("SELECT 1 FROM sqlite_master WHERE name='dots'") and not self._row("SELECT 1 FROM sqlite_master WHERE name='voids'"):
+                self.db.executescript("""ALTER TABLE dots RENAME TO voids; ALTER TABLE dot_runs RENAME TO void_runs;
+                    ALTER TABLE void_runs RENAME COLUMN dot_id TO void_id; DROP INDEX IF EXISTS dot_runs_dot;""")  # their first name
             self.db.executescript(SCHEMA)
             cols = {r[1] for r in self.db.execute("PRAGMA table_info(chats)")}
             if "model" not in cols:  # added after the first release: a per-chat model choice
                 self.db.execute("ALTER TABLE chats ADD COLUMN model TEXT")
             if "group_id" not in cols:  # chats can sit in one user-made group
                 self.db.execute("ALTER TABLE chats ADD COLUMN group_id TEXT")
+            self._add_column("chats", "group_locked", "INTEGER NOT NULL DEFAULT 0")  # taken out of a group: don't file it again
             # Privacy policy: a chat that stays local only talks to trusted local routes.
             self._add_column("chats", "stay_local", "INTEGER NOT NULL DEFAULT 0")
             # Protected chats whose material went into this chat's summary (comma separated ids).
@@ -310,6 +334,9 @@ class Store:
             self._add_column("messages", "activity", "TEXT NOT NULL DEFAULT ''")
             # Timings and token counts of the model calls behind a reply, as JSON (the chat's stats panel).
             self._add_column("messages", "stats", "TEXT NOT NULL DEFAULT ''")
+            # Who answers in a chat, and who wrote a reply ({id, name}; empty: Automata). See core/personas.py.
+            self._add_column("chats", "persona_id", "TEXT")
+            self._add_column("messages", "persona", "TEXT NOT NULL DEFAULT ''")
             # The analysis section a timeline item or graph fact came from.
             self._add_column("events", "section", "TEXT NOT NULL DEFAULT ''")
             self._add_column("facts", "section", "TEXT NOT NULL DEFAULT ''")
@@ -318,13 +345,29 @@ class Store:
                 self.db.execute("ALTER TABLE messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''")
             if "thought_for" not in mcols:  # seconds spent thinking
                 self.db.execute("ALTER TABLE messages ADD COLUMN thought_for REAL")
+            # What the model wrote when the user had the chat compacted (core/compacting.py).
+            for column in ("keep", "kept", "summary"):
+                self._add_column("compacted", column, "TEXT NOT NULL DEFAULT ''")
             self._add_column("code_tasks", "goal", "TEXT NOT NULL DEFAULT ''")
             self._add_column("code_tasks", "steps", "TEXT NOT NULL DEFAULT '[]'")
+            if self.db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                self._rename_assistant()
+                self.db.execute("PRAGMA user_version=1")
             # A previous run may have died mid-reply or mid-summary.
             self.db.execute(
                 "UPDATE messages SET status='stopped' WHERE status='streaming'")
             self.db.execute(
                 "UPDATE chats SET analysis_state='idle' WHERE analysis_state IN ('pending','running')")
+
+    def _rename_assistant(self):
+        """The assistant once had a name of its own. Summaries, its picture and settings go by Automata now; messages stay as they are."""
+        old, new = "Clanker", "Automata"
+        for table, column in (("chats", "summary"), ("events", "title"), ("events", "short"), ("facts", "label")):
+            self.db.execute(f"UPDATE {table} SET {column}=REPLACE({column},?,?) WHERE instr({column},?)", (old, new, old))
+        self.db.execute("UPDATE facts SET norm=REPLACE(norm,?,?) WHERE instr(norm,?)", (old.lower(), new.lower(), old.lower()))
+        self.db.execute("UPDATE settings SET value=REPLACE(value,?,?) WHERE key IN ('user_profile','persona') AND instr(value,?)", (old, new, old))
+        if not self.db.execute("SELECT 1 FROM pictures WHERE id=?", (new.lower(),)).fetchone():
+            self.db.execute("UPDATE pictures SET id=? WHERE id=?", (new.lower(), old.lower()))
 
     # ------------------------------------------------------------------ helpers
     def _add_column(self, table, column, decl):
@@ -470,12 +513,14 @@ class Store:
         return self.chat(cid)
 
     def update_chat(self, cid: str, **fields):
-        allowed = {"title", "title_locked", "profile_id", "model", "group_id", "stay_local", "derived_from",
+        allowed = {"title", "title_locked", "profile_id", "model", "group_id", "stay_local", "derived_from", "persona_id",
                    "summary", "analyzed_upto",
                    "analysis_state", "analysis_error", "analyzed_at", "updated_at", "glyph"}
         keys = [k for k in fields if k in allowed]
         if not keys:
             return
+        if fields.get("group_id", "") is None:
+            self._exec("UPDATE chats SET group_locked=1 WHERE id=? AND group_id IS NOT NULL", (cid,))
         self._exec(f"UPDATE chats SET {', '.join(k + '=?' for k in keys)} WHERE id=?",
                    [fields[k] for k in keys] + [cid])
 
@@ -514,7 +559,7 @@ class Store:
     def delete_group(self, gid: str):
         """Remove a group; its chats stay, just ungrouped."""
         with self.transaction():
-            self._exec("UPDATE chats SET group_id=NULL WHERE group_id=?", (gid,))
+            self._exec("UPDATE chats SET group_id=NULL,group_locked=1 WHERE group_id=?", (gid,))
             self._exec("DELETE FROM groups WHERE id=?", (gid,))
 
     def group_chats(self, gid: str) -> list[dict]:
@@ -529,15 +574,15 @@ class Store:
 
     def add_message(self, cid: str, role: str, content: str, status="ok", model=None,
                     profile_id=None, created_at=None, mid=None, error=None, thinking="",
-                    thought_for=None, derived_from="", context_note="") -> dict:
+                    thought_for=None, derived_from="", context_note="", persona="") -> dict:
         with self.lock:
             seq = self._row("SELECT COALESCE(MAX(seq),0)+1 n FROM messages WHERE chat_id=?", (cid,))["n"]
             mid = mid or new_id()
             t = created_at or now()
             self._exec("INSERT INTO messages(id,chat_id,seq,role,content,created_at,model,profile_id,status,error,"
-                       "thinking,thought_for,derived_from,context_note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       "thinking,thought_for,derived_from,context_note,persona) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (mid, cid, seq, role, content, t, model, profile_id, status, error, thinking or "",
-                        thought_for, derived_from or "", context_note or ""))
+                        thought_for, derived_from or "", context_note or "", persona or ""))
             self._exec("UPDATE chats SET updated_at=? WHERE id=?", (max(t, now()), cid))
             return self.message(mid)
 

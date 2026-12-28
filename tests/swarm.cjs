@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as folder:
     };
     await send('Hello');
     await page.getByText('Combined answer',{exact:true}).waitFor();
-    assert.equal(await state(),'mixed');
+    assert.equal(await state(),'true');  // it stays on in this chat
     const activity=page.locator('.activity');
     await activity.locator('summary').click();
     assert.match(await activity.innerText(),/Analyst · tiny/);
@@ -77,13 +77,12 @@ with tempfile.TemporaryDirectory() as folder:
     await page.setViewportSize({width:375,height:800});
     assert.ok(await page.locator('.composer-bar').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
     await button.click();
-    await button.click();
     assert.equal(await state(),'false');
     await send('Prove that sqrt(2) is irrational.');
     await page.getByText('Solo answer',{exact:true}).waitFor();
-    assert.equal(await state(),'mixed');
+    assert.equal(await state(),'false');
     assert.deepEqual(errors,[]);
-    console.log('Swarm settings, one-turn overrides, mixed models, activity and narrow composer passed.');
+    console.log('Swarm settings, per-chat overrides, mixed models, activity and narrow composer passed.');
   } finally {
     await browser?.close();
     server.stdin.end('\n');

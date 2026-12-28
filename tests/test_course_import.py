@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from unittest import mock
 import zipfile
 
@@ -200,6 +201,31 @@ class CourseImportApi(Base):
         self.assertEqual(self.c.post("/api/learn/plan", dict(action="settings", drives=[]))[0], 200)
         self.assertEqual(self.c.get("/api/learn/home/chat"), (200, dict(messages=[], job={})))
         self.assertEqual(self.c.post("/api/learn/abc123/chat", dict(action="send", text="Hi"))[0], 400)
+
+
+class MatchingTests(unittest.TestCase):
+    """Which folders and courses belong to a course, by name."""
+    PDE = "Partial Differential Equations"
+
+    def test_a_misspelled_folder_is_found(self):
+        self.assertTrue(course_import.matches([self.PDE], "MATH F343 Partial Differrential Equations"))
+        self.assertTrue(course_import.matches(["Differential Geometry"], "Differnetial Geometry"))
+        self.assertFalse(course_import.matches([self.PDE], "MATH F312 Ordinary Differential Equations"))
+        self.assertFalse(course_import.matches(["Macroeconomics"], "Microeconomics"))
+
+    def test_course_codes_work_with_or_without_their_letter(self):
+        for name in ("MATH F343", "math f343", "F343", "math 343", "MATH343", "math 343 pde"):
+            self.assertTrue(course_import.matches([name], "MATH F343 Partial Differrential Equations"), name)
+        for label in ("MATH F342 Differential Geometry", "Math 2nd year Textbooks", "ECON F343 Something"):
+            self.assertFalse(course_import.matches(["math 343"], label), label)
+
+    def test_the_model_thinks_before_choosing(self):
+        options = [dict(name=n, path=n, connector="c", id=n) for n in ("Drive/PoE old stuff", "Drive/CS F212 Database Systems")]
+        with patch.object(course_import.learn, "generate", return_value=dict(matches=[1, 7])) as ask:
+            picked = course_import.ask_matches({"kind": "x"}, "DBMS", options)
+        self.assertEqual([p["id"] for p in picked], ["Drive/CS F212 Database Systems"])
+        self.assertEqual(ask.call_args.kwargs["options"], {"effort": "low"})
+        self.assertEqual(course_import.ask_matches(None, "DBMS", options), [])
 
 
 if __name__ == "__main__":

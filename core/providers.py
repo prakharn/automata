@@ -626,7 +626,8 @@ def _openai_stream(profile, system, messages, cancel, opts):
 
 
 def _openai_json(profile, system, prompt, schema, opts=None):
-    options = {"max_tokens": JSON_MAX_TOKENS, **(opts or {})}
+    # A local model's thinking counts as output, so a cap could cut the answer off. Its context is the limit.
+    options = {**({} if is_local(profile) else {"max_tokens": JSON_MAX_TOKENS}), **(opts or {})}
     messages = [{"role": "user", "content": prompt}]
     preview = options.pop("preview", None)
     chunks = []
@@ -732,7 +733,10 @@ def _claude_stream(profile, system, messages, cancel, opts):
                 request.pop("thinking")
                 continue
             if not started and "output_config" in request and "effort" in message:
-                request.pop("output_config")
+                if request["output_config"]["effort"] in ("max", "xhigh"):
+                    request["output_config"] = {"effort": "high"}  # not every model has the top levels
+                else:
+                    request.pop("output_config")
                 continue
             raise _claude_error(e) from None
         except anthropic.APIError as e:
@@ -926,7 +930,24 @@ def complete_json(profile, system, prompt, schema, options=None) -> dict:
     _check(profile)
     call = _IMPL[profile["kind"]][1]
     keys = tuple(schema.get("properties", ()))
-    text = call(profile, system, prompt, schema, options) if options else call(profile, system, prompt, schema)
+    try:
+        text = call(profile, system, prompt, schema, options) if options else call(profile, system, prompt, schema)
+    except ProviderError as exc:
+        if exc.kind != "truncated" or not is_local(profile) or (options or {}).get("no_think"):
+            raise
+        # Thinking took the room the answer needed. Ask once more without it.
+        if (options or {}).get("preview"):
+            options["preview"](None)
+        options = {**(options or {}), "thinking": False, "no_think": True}
+        if (profile.get("model") or "").lower().startswith("unbound-"):
+            options["effort"] = "none"
+        try:
+            text = call(profile, system, prompt, schema, options)
+        except ProviderError as again:
+            if again.kind != "truncated":
+                raise
+            raise ProviderError("The model ran out of room before it finished, even with thinking off. Use a model "
+                                "with a larger context window, or give it less material.", "truncated") from None
     try:
         return parse_json(text, keys)
     except ValueError:

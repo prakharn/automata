@@ -110,15 +110,15 @@ async def _render(req, cancel):
             await browser.close()
 
 
-async def _bounded(req,cancel):
-    task = asyncio.create_task(_render(req,cancel))
+async def _bounded(job,cancel,seconds):
+    task = asyncio.create_task(job())
     try:
-        for _ in range(120):
+        for _ in range(seconds*4):
             if cancel and cancel.is_set():
                 raise ValueError("Browser stopped.")
             if (await asyncio.wait([task],timeout=.25))[0]:
                 return task.result()
-        raise ValueError("Browser timed out after 30 seconds.")
+        raise ValueError(f"Browser timed out after {seconds} seconds.")
     finally:
         if not task.done():
             task.cancel()
@@ -126,14 +126,20 @@ async def _bounded(req,cancel):
 
 
 def read(req,cancel=None):
+    return run(lambda: _render(req,cancel), cancel, 30,
+               "Chromium could not render this page. Check the browser installation or try the web reader.")
+
+
+def run(job,cancel,seconds,trouble):
+    """Finish one browser job (a function giving a coroutine), within the time limit and the shared slots."""
     if not _slots.acquire(timeout=3):
         raise ValueError("Browser busy. Retry shortly.")
     try:
         from playwright.async_api import Error
         try:
-            return asyncio.run(_bounded(req,cancel))
+            return asyncio.run(_bounded(job,cancel,seconds))
         except Error as exc:
-            raise ValueError("Chromium could not render this page. Check the browser installation or try the web reader.") from exc
+            raise ValueError(trouble) from exc
     except ImportError:
         raise ValueError("Install Playwright and Chromium on the Automata PC to use the browser.") from None
     finally:

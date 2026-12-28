@@ -29,7 +29,7 @@ busy_counts = {}  # message text -> requests seen (for the "busybusy" trigger)
 
 
 def analysis_reply(prompt: str) -> dict:
-    lines = re.findall(r"^\[(m\d+)\] (User|Clanker): (.*)$", prompt, re.M)
+    lines = re.findall(r"^\[(m\d+)\] (User|Assistant): (.*)$", prompt, re.M)
     note = re.search(r"<notepad>\n(.*?)\n</notepad>", prompt, re.S)
     note = note.group(1) if note else ""
     events, topics = [], {}
@@ -50,7 +50,7 @@ def analysis_reply(prompt: str) -> dict:
     first = next((t for a, w, t in lines if w == "User"), "Untitled")
     return {
         "title": " ".join(first.split()[:3]).rstrip(".?!") or "Untitled",
-        "summary": f"The user asked about {first[:60].lower()} and Clanker answered.",
+        "summary": f"The user asked about {first[:60].lower()} and Assistant answered.",
         "events": events,
         "topics": [{"label": k, "sources": v} for k, v in topics.items()],
         "decisions": [{"label": "Decided " + e["title"].lower(), "source": e["source"], "topic": e["topic"]}

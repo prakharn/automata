@@ -540,6 +540,23 @@ class CertificateTests(ToolBase):
         self.assertEqual(text, "About 24.")
         self.assertEqual(gen.context.get("note", ""), "")
 
+    def test_nothing_to_check_shows_the_answer_that_was_held(self):
+        for reply in ("NOTHING TO CHECK", "**Nothing to check.**"):
+            provider, seen = scripted([("text", "About 24.")], [("text", reply)])
+            gen, text = self.ask(provider)
+            self.assertEqual((text, len(seen)), ("About 24.", 2))
+
+    def test_copying_an_older_answer_shows_the_new_one(self):
+        old = "The best result so far is 0.88, " + " ".join(f"and test {i} came to 0.{i}" for i in range(30, 60))
+        history = [dict(role="user", content="Find me one"), dict(role="assistant", content=old),
+                   dict(role="user", content=self.QUESTION)]
+        for second, shown in ((old, "About 24."), ("Noted. " + old, "About 24."), ("Sorry, it's 25.", "Sorry, it's 25.")):
+            provider, _ = scripted([("text", "About 24.")], [("text", second)])
+            gen = FakeGen(self.cfg)
+            gen.context, gen.mode = {}, "auto"
+            out = list(workspace.stream(gen, "system", [dict(m) for m in history], {}, provider))
+            self.assertEqual("".join(c for k, c in out if k == "text"), shown)
+
     def test_returning_true_is_not_a_certificate(self):
         lazy = "def certificate():\n    assert 24 == 24\n    return True\nprint(certificate())"
         provider, seen = scripted(self.tool(lazy), [("text", "24.")], self.tool(self.GOOD), [("text", "24 ways.")])
@@ -577,11 +594,13 @@ class CertificateTests(ToolBase):
         from core import certificate
         for q in ("How many ways can 3 people sit in 4 chairs?", "What is the remainder of 2^100 divided by 7?",
                   "Solve this logic puzzle: the clues are ...", "Find the smallest n with 3 divisors above 100",
-                  "Who owns the zebra? Clues: 1. The Brit lives in the red house."):
+                  "Who owns the zebra? Clues: 1. The Brit lives in the red house.",
+                  "A shirt costs 12.50 and a hat costs 7.25. How much do both cost together?"):
             self.assertTrue(certificate.wanted(q), q)
         for q in ("hi", "What's the capital of France?", "Write a Python function that adds 2 and 3",
                   "What is 2+2? Explain your answer.",
-                  "Explain this code: x = 1 + 2", "Tell me a story about 2 dragons"):
+                  "Explain this code: x = 1 + 2", "Tell me a story about 2 dragons",
+                  "swarm this please and find me a 1.4 strategy, it should be easy enough"):
             self.assertFalse(certificate.wanted(q), q)
 
 

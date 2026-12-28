@@ -23,6 +23,7 @@ permission to repair bugs the user asked you to fix. Keep existing tests intact.
 unavailable, add a focused test using the project's conventions. Use allowed commands when possible. Finish with what changed, what was
 verified, and any remaining limitations. Do not claim to have run checks you did not run.
 """
+TICK = "\nReport completed steps as '- [x] ' with the exact step text. Only tick genuinely completed work."
 PLAN = "Plan mode. Investigate and propose a concrete implementation plan. Do not change files or run commands."
 
 
@@ -204,7 +205,7 @@ class Change:
 
 def task_prompt(task, plan, review=False):
     instructions = ""
-    if task["goal"]:
+    if task["goal"] and not task["goal"].startswith("Reached: "):  # one that was met no longer drives the work
         instructions += "\nPersistent user goal for this task: " + task["goal"]
     steps = json.loads(task["steps"])
     if steps:
@@ -215,7 +216,7 @@ def task_prompt(task, plan, review=False):
     elif plan:
         instructions += "\n" + PLAN + " Finish with a Markdown checklist using '- [ ] ' and one concrete step per line."
     elif steps:
-        instructions += "\nReport completed steps as '- [x] ' with the exact step text. Only tick genuinely completed work."
+        instructions += TICK
     return instructions
 
 

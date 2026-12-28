@@ -233,10 +233,13 @@ const ResearchDesk=(()=>{
 
 const Subagents=(()=>{
   let selected=0,round=0,opened=false,message;
-  const faces=['◕','•','˘','•','◉','•','╹','•'];
+  // Drawn, not typed: a phone's fonts lack some of the characters that look like eyes.
+  const dot='<circle r="1.7"/>';
+  const faces=['<path d="M0-2.2A2.2 2.2 0 1 1-2.2 0H0z"/>',dot,'<path d="M-2-.8Q0 1.8 2-.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',dot,
+    '<circle r="2.2" fill="none" stroke="currentColor" stroke-width=".9"/><circle r="1"/>',dot,'<rect x="-.9" y="-2.4" width="1.8" height="4.8" rx=".9"/>',dot];
   function buddy(n,active){
     const eye=faces[n%faces.length];
-    return `<span aria-hidden="true" class="mini-core ${active?'working':''}" style="--h:${(n*53+155)%360};--delay:-${n*.38}s"><i><b>${eye} ${eye}</b></i></span>`;
+    return `<span aria-hidden="true" class="mini-core ${active?'working':''}" style="--h:${(n*53+155)%360};--delay:-${n*.38}s"><i><b><svg viewBox="0 0 16 8" fill="currentColor"><g transform="translate(4 4)">${eye}</g><g transform="translate(12 4)">${eye}</g></svg></b></i></span>`;
   }
   function snapshot(m){
     const log=acts(m||{}).filter(a=>a.tool==='lab');

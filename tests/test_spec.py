@@ -252,7 +252,7 @@ class T06T07LinkedContext(PolicyBase):
 
 
 # ---------------------------------------------------------------- long chats
-LINE = re.compile(r"^\[(m\d+)\] (User|Clanker)(?: \(part (\d+) of (\d+)\))?( \(context\))?: (.*)$", re.M | re.S)
+LINE = re.compile(r"^\[(m\d+)\] (User|Assistant)(?: \(part (\d+) of (\d+)\))?( \(context\))?: (.*)$", re.M | re.S)
 
 
 class Recorder:

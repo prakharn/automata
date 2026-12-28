@@ -400,31 +400,39 @@ function createRenderer(canvas,docked) {
 // Use the same drawing code for a dedicated worker and the compatibility path.
 // The worker receives only animation inputs, never messages or model output.
 if (typeof document==='undefined') {
-  let draw, latest;
+  let draw, latest, own=null;
   self.onmessage=({data})=>{
+    if(data.own) {  // draws here, and hands each finished picture to the page to show
+      own=new OffscreenCanvas(1,1);
+      draw=createRenderer(own,data.docked);
+      return;
+    }
     if(data.canvas) {
       draw=createRenderer(data.canvas,data.docked);
       data.canvas.addEventListener('contextrestored',()=>{if(latest)draw({...latest,dt:0,chars:0,pulses:0})});
       return;
     }
     draw(latest=data);
-    self.postMessage(null);
+    if(!own){self.postMessage(null);return}
+    const picture=own.transferToImageBitmap();
+    self.postMessage(picture,[picture]);
   };
 } else {
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   const root=document.documentElement;
   const still=()=>motion.matches || root.dataset.motion==='reduce';
   // Android's WebView (the phone app) accepts a canvas handed to a worker but never shows what the
-  // worker draws, leaving a blank box, so there the core draws on the page itself.
+  // worker draws, leaving a blank box. There the worker keeps its own canvas and sends each finished
+  // picture back, so the drawing still stays off the thread that scrolls and types.
   const androidWebView=/Android/.test(navigator.userAgent) && /\bwv\b/.test(navigator.userAgent);
-  let workersAvailable=!androidWebView && typeof Worker==='function' && typeof OffscreenCanvas==='function' &&
+  let workersAvailable=typeof Worker==='function' && typeof OffscreenCanvas==='function' &&
     typeof HTMLCanvasElement.prototype.transferControlToOffscreen==='function';
   window.createCore=function createCore(canvas) {
     const software=root.dataset.software==='true', docked=canvas.id==='chat-core';
     let yaw=0, tilt=0, hoverX=0, hoverY=0, drag=null, opened=false;
     let width=0, height=0, phase='idle', chars=0, pulses=0;
     let worker=null, draw=null, transferred=false, pending=false, dirty=false, elapsed=0, disposed=false;
-    let complete=null, nextComplete=null;
+    let complete=null, nextComplete=null, screen=null, checked=0;
     const button=canvas.closest('button');
 
     function failWorker(event) {
@@ -433,12 +441,22 @@ if (typeof document==='undefined') {
       workersAvailable=false;
       worker?.terminate();
       worker=null;
-      if(transferred) {
+      if(transferred || screen) {
         // A transferred surface cannot acquire a main-thread context again.
         const fresh=canvas.cloneNode(false);
         canvas.replaceWith(fresh);
         window.Automata.mount();
       } else useLocal();
+    }
+    // The first pictures are checked: a device that sends empty ones gets the page's own drawing instead.
+    function blank(picture) {
+      const probe=document.createElement('canvas');
+      probe.width=probe.height=24;
+      const ctx=probe.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(picture,0,0,24,24);
+      const seen=ctx.getImageData(0,0,24,24).data.some((v,i)=>i%4===3 && v);
+      if(seen)checked=4;
+      return !seen;
     }
     function useLocal() {
       canvas.dataset.renderer='local';
@@ -449,8 +467,12 @@ if (typeof document==='undefined') {
         worker=new Worker('/core.js',{name:'Automata core'});
         worker.onerror=failWorker;
         worker.onmessageerror=failWorker;
-        worker.onmessage=()=>{
-          if(disposed)return;
+        worker.onmessage=({data})=>{
+          if(disposed){data?.close();return}
+          if(data) {
+            if(checked<3 && blank(data) && ++checked===3){data.close();failWorker();return}
+            screen.transferFromImageBitmap(data);
+          }
           pending=false;
           complete?.();
           complete=null;
@@ -460,12 +482,18 @@ if (typeof document==='undefined') {
             render(0,callback);
           }
         };
-        const surface=canvas.transferControlToOffscreen();
-        transferred=true;
+        if(androidWebView) {
+          screen=canvas.getContext('bitmaprenderer');
+          if(!screen)throw new Error('No bitmap canvas');
+          worker.postMessage({own:true,docked});
+        } else {
+          const surface=canvas.transferControlToOffscreen();
+          transferred=true;
+          worker.postMessage({canvas:surface,docked},[surface]);
+        }
         canvas.dataset.renderer='worker';
-        worker.postMessage({canvas:surface,docked},[surface]);
       } catch {
-        if(transferred)queueMicrotask(failWorker);
+        if(transferred || screen)queueMicrotask(failWorker);
         else failWorker();
       }
     } else useLocal();
@@ -541,11 +569,11 @@ if (typeof document==='undefined') {
       observer.disconnect();
       canvas.removeEventListener('contextrestored',renderRestored);
       if(button)button.onpointerdown=button.onpointermove=button.onlostpointercapture=button.onclick=null;
-      if(transferred && canvas.isConnected) {
+      if((transferred || screen) && canvas.isConnected) {
         const fresh=canvas.cloneNode(false);
         fresh.removeAttribute('data-renderer');
         canvas.replaceWith(fresh);
-      } else if(!transferred)canvas.width=canvas.height=0;
+      } else if(!transferred && !screen)canvas.width=canvas.height=0;
     }};
   };
 }

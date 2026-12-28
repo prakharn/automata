@@ -145,10 +145,6 @@ window.Automata = (() => {
       core.react('thinking');
       canvas.addEventListener('discovery',()=>{
         core.pulse();
-        if(!reduced())canvas.parentElement.animate([
-          {transform:'scale(1)'},{transform:'translateY(-13px) scale(1.12) rotate(12deg)'},
-          {transform:'scale(1.08,.9)'},{transform:'scale(1)'}
-        ],{duration:540,easing:'ease-out'});
       },opts);
     }
     if(!docked)scene ??= {canvas,core};
@@ -182,6 +178,12 @@ window.Automata = (() => {
     // One core draw per browser refresh. Only the decorative card previews
     // have a separate cadence, so they don't take time from every core frame.
     const seen=new Set([canvas,...shapes]);
+    // A phone draws the core 30 times a second, and not at all under a moving finger: the rest of
+    // each frame belongs to scrolling. Its turning is slow enough that this can't be seen.
+    const calm=matchMedia('(max-width:704px) and (pointer:coarse)').matches;
+    let touched=0, wait=0;
+    if(calm)for(const name of ['touchmove','scroll'])
+      document.addEventListener(name,()=>{touched=performance.now()},{capture:true,passive:true,...opts});
     const meter=showFps ? document.createElement('span') : null;
     let sampleStart=null, draws=0;
     if (meter) {
@@ -208,10 +210,12 @@ window.Automata = (() => {
         meter.textContent=reduced() ? 'Motion reduced' : '';
       }
       if (active()) {
-        if (!frame) frame=requestAnimationFrame(tick);
+        if (calm) wait ||= setTimeout(()=>{wait=0;if(!frame)frame=requestAnimationFrame(tick)},26);
+        else if (!frame) frame=requestAnimationFrame(tick);
       } else {
         cancelAnimationFrame(frame);
-        frame=0;
+        clearTimeout(wait);
+        frame=wait=0;
         last=null;
       }
     }
@@ -235,6 +239,7 @@ window.Automata = (() => {
     function tick(now) {
       frame=0;
       if(!active()){last=null;return}
+      if(calm && now-touched<120) {last=now;schedule();return}
       const dt=last===null ? 0 : Math.min(.08,(now-last)/1000);
       last=now;
       elapsed+=dt;
@@ -254,6 +259,7 @@ window.Automata = (() => {
     draw(0);schedule();
     dispose=()=>{
       cancelAnimationFrame(frame);
+      clearTimeout(wait);
       clearInterval(ticker);
       abort.abort();
       observer.disconnect();

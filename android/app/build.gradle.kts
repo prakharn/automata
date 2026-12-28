@@ -11,14 +11,15 @@ android {
     applicationId = "dev.automata.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 3
+    versionName = "1.2"
   }
 
   buildTypes {
     release {
       isMinifyEnabled = false
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Signed with this computer's own debug key, so an update must be built on the same computer.
+      signingConfig = signingConfigs.getByName("debug")
     }
   }
   compileOptions {
@@ -76,6 +77,9 @@ dependencies {
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
+
+  // Scanning the pairing code
+  implementation(libs.zxing.embedded)
 
   // Navigation
   implementation(libs.androidx.navigation3.ui)

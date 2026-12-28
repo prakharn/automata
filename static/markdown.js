@@ -105,7 +105,7 @@ if (markdown) {
   // A token rule keeps escaped dollars, code spans and fenced code literal.
   markdown.inline.ruler.before('escape', 'formula', parseFormula);
   markdown.renderer.rules.formula = (tokens, i) => formulaHTML(tokens[i].content, tokens[i].markup);
-  // Web links, and PDFs Clanker made (served by this PC under /files/).
+  // Web links, and PDFs Automata made (served by this PC under /files/).
   markdown.validateLink = url => /^https?:\/\//i.test(url) || /^\/files\/[0-9a-f]{32}\/[^/?#]+\.pdf$/i.test(url);
   markdown.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
     tokens[i].attrSet('target', '_blank');

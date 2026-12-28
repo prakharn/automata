@@ -205,6 +205,8 @@ const Learn = (() => {
       const url=apiPath(course.id);
       const panel=main.querySelector('.learn-live');
       const active=()=>current===sequence && S.view==='learn' && panel?.isConnected;
+      const scene=panel && createScene(panel.querySelector('.study-stage'),panel.querySelector('.study-pal'));
+      scene?.wear(outfit(course.job),jobFile(course.job));scene?.feed(sceneBits(course.job));scene?.start();
       async function tick(){
         if(!active())return;
         try{
@@ -215,6 +217,7 @@ const Learn = (() => {
               course.job=job;
               panel.querySelector('.study-draft').innerHTML=draftPreview(job);
               panel.querySelector('canvas')?.dispatchEvent(new Event('discovery'));
+              scene?.wear(outfit(job),jobFile(job));scene?.feed(sceneBits(job));
             }
             timer=setTimeout(tick,document.hidden?4000:850);
             return;
@@ -259,9 +262,24 @@ const Learn = (() => {
         ${row.links.map(x=>mathLabel(x)).join(' + ')}${row.links.length?' → ':''}<b>${mathLabel(row.title)}</b>
         ${!i&&row.detail?`<div class="study-note">${mathLabel(row.detail)}</div>`:''}</div>`).join('')}`;
   }
+  // What the core has to sort, as [topic, what belongs to it]: draft topics, then findings from the material.
+  function sceneBits(job){
+    const file=jobFile(job);
+    const drafts=(job.rows||[]).filter(r=>r.title.length<=60).map(r=>[r.title,r.links[0] ? 'builds on '+r.links[0] : '']);
+    const found=[...drafts,...(job.bits||[]).filter(Array.isArray)];
+    return found.length ? found : [[course.name,file||''],...course.topics.slice(0,12).map(t=>[t.name,''])];
+  }
+  const jobFile=job=>job.message?.match(/^Reading \d+ of \d+: (.+?)(?: · |$)/)?.[1].split('/').pop().replace(/\.\w{2,5}$/,'').replace(/_/g,' ')||'';
+  // What the core wears says which kind of work is going on.
+  function outfit(job){
+    const now=job.message||'';
+    if(job.practice||/problem|answer/i.test(now))return 'scientist';
+    if(/handwriting|scanned|^(?:Sorting|Indexing|Outlin|Consolidat|Reading course)/i.test(now))return 'reader';
+    return job.importing||/^(?:Looking|Listing|Searching|Finding)/.test(now) ? 'detective' : 'scholar';
+  }
   function workshop(job){
     return `<section class="learn-live">
-      <div class="study-track" aria-hidden="true"><div class="study-pal"><canvas id="core" data-study-core></canvas><span></span></div></div>
+      <div class="study-stage" aria-hidden="true"><div class="study-pal"><canvas id="core" data-study-core></canvas><span></span><i><b></b></i></div></div>
       <div class="study-draft">${draftPreview(job)}</div>${job.importing&&canImport()?button('lms-stop','Stop'):''}</section>`;
   }
   function view(){

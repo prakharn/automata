@@ -1,6 +1,7 @@
-"""Learn's checks while Automata is closed: `python automata.py --check`, meant for a timer.
+"""Learn's checks and voids while Automata is closed: `python automata.py --check`, meant for a timer.
 
-One run gives due reminders and, when a check is due, looks at every linked course, then exits.
+One run gives due reminders and, when a check is due, looks at every linked course, lets due voids
+work, then exits.
 It leaves everything to Automata when that is open. Nothing here prints course or mail text,
 because a timer's output ends up in the system log.
 """
@@ -8,7 +9,9 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
+from types import SimpleNamespace
 
 try:
     import fcntl
@@ -59,10 +62,13 @@ def run(data_dir):
     probe.close()  # not kept: Automata may start during a check
     # Opening the store updates its tables, so look first and leave an unused one alone.
     with closing(sqlite3.connect(paths[0].resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='learn_events'").fetchone():
-            return "Learn has no linked courses yet."
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        learning = "learn_events" in tables
+        has_voids = "voids" in tables and db.execute("SELECT 1 FROM voids WHERE enabled=1").fetchone()
+    if not learning and not has_voids:
+        return "Learn has no linked courses yet."
 
-    from . import connectors, learn, study_plan
+    from . import connectors, voids, learn, study_plan
     from .store import Store
     store, hub = Store(str(paths[0])), connectors.Connectors()
     try:
@@ -70,10 +76,18 @@ def run(data_dir):
         watcher = study_plan.Watcher(learn.Courses(store), hub)
         watcher.remind()
         watcher.folder()
-        if not watcher.due():
-            return "No check is due."
-        result = watcher.check()
-        return f"Checked: {len(result['lines'])} updates, {len(result['problems'])} problems."
+        if watcher.due():
+            result = watcher.check()
+            line = f"Checked: {len(result['lines'])} updates, {len(result['problems'])} problems."
+        else:
+            line = "No check is due."
+        if has_voids:
+            # Stands in for the open app: the same store and connectors, and no replies being written.
+            app = SimpleNamespace(store=store, connectors=hub, data_dir=data_dir, lock=threading.RLock(), generations={},
+                                  bump=lambda: None)
+            ran = voids.Runner(app, notify=watcher.notify).work()
+            line += f" {ran} void{'s' * (ran != 1)} worked."
+        return line
     finally:
         hub.close()
         store.db.close()

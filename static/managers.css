@@ -6,3 +6,7 @@
 .without-library #open-library,.without-hold :is([data-hold],#hold-tray,#hold-selection,#pin-rail),
 .memory-entry[hidden],.manager-item[hidden]{display:none!important}
 .memory-entry .row{flex-wrap:wrap}
+.pointer-command{overflow:auto;padding:11px 13px;border:1px solid var(--rule);border-radius:5px;font-size:13px;user-select:all}
+.switch [data-pointer]~span small{display:block;margin-top:2px;font-weight:400;opacity:.75}
+.settings-body .switch:has([data-pointer]){margin:10px 0}
+.settings-body p[role=alert]{margin:8px 0;padding:9px 12px;border-left:3px solid var(--ember-ink);background:color-mix(in srgb,var(--ember-ink) 8%,transparent)}

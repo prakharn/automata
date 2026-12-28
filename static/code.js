@@ -1,13 +1,28 @@
 'use strict';
 const CodeMode=(()=>{
   const commands=[
-    ['goal','Set a persistent goal'],['plan','Investigate and make a checklist'],
+    ['goal','Work until a goal is reached'],['plan','Investigate and make a checklist'],
     ['build','Implement the plan or a new request'],['review','Review code without editing'],
     ['map','Explore dependencies'],['test','Run project tests'],['diff','Show changes and command output'],
     ['new','Start a new task'],['project','Connect a folder'],['stop','Stop the current run'],
     ['model','Choose a model'],['permissions','Configure tools and commands'],
-    ['compact','Compact the task context'],['help','List commands']
+    ['compact','Compact, and say what must stay'],['help','List commands']
   ];
+  // Ordinary chats have the same commands. Those about a project's files use the connected one.
+  const chatCommands=[
+    ['goal','Work until a goal is reached'],['plan','Plan first, without changing anything'],
+    ['build','Carry out the plan'],['review','Check the work for mistakes'],
+    ['persona','Choose who answers'],['council','Ask several personas at once'],
+    ['use','Work through a website for you'],['map','Explore the connected project'],
+    ['test','Run project tests in Code'],['diff','Show commands run and files made'],
+    ['new','Start a new chat'],['project','Connect a project in Code'],['stop','Stop the current reply'],
+    ['model','Choose a model'],['permissions','Choose tools and permissions'],
+    ['compact','Compact, and say what must stay'],['help','List commands']
+  ];
+  const onHost=new Set(['use','project','permissions']), withCode=new Set(['map','test','diff']);
+  const listed=()=>S.coding?commands:S.labPage?[]:chatCommands.filter(([name])=>
+    S.away?['goal','new','stop','model','help'].includes(name)
+      :S.state.on_pc||!onHost.has(name)&&(modesOn()||!withCode.has(name)));
   const project=()=>S.state.code || {};
   const task=()=>project().tasks?.[S.chatId];
   const key=()=>S.chatId || project().folder || '';
@@ -59,8 +74,8 @@ const CodeMode=(()=>{
     });
   }
   function controls(){
-    return `<button type="button" class="cmd-trigger" data-code="slash" aria-label="Slash commands">/</button>
-      <select id="code-mode" aria-label="Agent mode"><option value="build">Build</option><option value="plan" ${planning()?'selected':''}>Plan</option></select>
+    if(!S.coding)return '<div id="slash-list" hidden></div>';
+    return `<select id="code-mode" aria-label="Agent mode"><option value="build">Build</option><option value="plan" ${planning()?'selected':''}>Plan</option></select>
       <div id="slash-list" hidden></div>`;
   }
   function view(){
@@ -92,7 +107,7 @@ const CodeMode=(()=>{
       <aside class="code-progress${S.sheet==='code'?' open':''}" aria-label="Goal and plan">
         <div class="sheet-head"><strong>Goal &amp; plan</strong><button type="button" class="round" data-act="sheet" data-sheet="code" aria-label="Close">${icon('close')}</button></div>
         <div class="code-caption">Goal ${button('goal',t?.goal?'Edit':'Set goal','plus')}</div>
-        <p class="code-goal">${esc(t?.goal||'Keep an objective in context across replies.')}</p>
+        <p class="code-goal">${esc(t?.goal||'Set a goal, and the model works until it is reached.')}</p>
         <div class="code-caption">Plan ${steps.length?`<span>${done} / ${steps.length}</span>`:''}</div>
         ${steps.map((s,i)=>`<label><input type="checkbox" data-step="${i}" ${s.done?'checked':''}><span>${esc(s.text)}</span></label>`).join('')}
         <div class="code-row">${button('steps',steps.length?'Edit plan':'Add steps')}${steps.length?button('build','Build plan','arrow'):button('plan','Ask for plan','spark')}</div>
@@ -123,12 +138,56 @@ const CodeMode=(()=>{
   function edit(which){
     if(!project().folder || (S.chatId&&!task()))return connect();
     const goal=which==='goal',t=task();
-    const value=goal?t?.goal:t?.steps.map(s=>(s.done?'[x] ':'')+s.text).join('\n');
-    modalForm(goal?'Task goal':'Edit plan',`<label class="field">${goal?'Included in each Code request until you clear it.':'One step per line. Start finished steps with [x].'}
-      <textarea class="input" id="task-text" autofocus rows="${goal?4:9}" maxlength="${goal?2000:15000}">${esc(value||'')}</textarea></label>`,'Save',async()=>{
+    const value=goal?t?.goal?.replace(/^Reached: /,''):t?.steps.map(s=>(s.done?'[x] ':'')+s.text).join('\n');
+    modalForm(goal?'Task goal':'Edit plan',`<label class="field">${goal?'The model works until this is reached. Say how to tell, such as “all tests pass”. Clear it to remove the goal.':'One step per line. Start finished steps with [x].'}
+      <textarea class="input" id="task-text" autofocus rows="${goal?4:9}" maxlength="${goal?2000:15000}">${esc(value||'')}</textarea></label>`,goal?'Save and start':'Save',async()=>{
       const text=$('task-text').value.trim();
+      if(goal&&text){closeModal();mode(false);return startGoal(text)}
       await update(goal?{goal:text}:{steps:text.split('\n').map(x=>x.trim()).filter(Boolean).map(x=>({done:/^\[x\]/i.test(x),text:x.replace(/^\[[x ]\]\s*/i,'')}))});
       closeModal();
+    });
+  }
+  // A chat's goal is the first line of its notepad, which every reply reads and the user can edit.
+  const GOAL=/^Goal: ([^\n]*)\n*/;
+  async function setGoal(text){
+    text=text.replace(/\s+/g,' ').trim().slice(0,2000);
+    if(!S.chatId){
+      if(!text)return;
+      if(S.away)return toast('Send a message first, then set a goal for that chat.');
+      const {chat}=await POST('/api/chats',{title:text.slice(0,90),profile_id:S.newRoute||S.state.default_profile||undefined,model:S.newModel||undefined,persona_id:S.newPersona||undefined});
+      S.newPersona=null;
+      await PUT('/api/chats/'+chat.id+'/note',{body:'Goal: '+text,version:0});
+      const draft=draftKey();
+      Workspace.move(draft,chat.id);
+      moveModes(draft,chat.id);
+      S.drafts[draft]='';saveDrafts();
+      await loadState();
+      go(chatHash(chat.id,'transcript'));
+    }else{
+      const rest=(S.notes[S.chatId]?.value||'').replace(GOAL,'');
+      const value=text?'Goal: '+text+(rest?'\n\n'+rest:''):rest;
+      noteInput(value);
+      if($('notetext'))$('notetext').value=value;
+      await saveNote(S.chatId);
+    }
+    toast(text?'Goal saved at the top of this chat’s notepad.':'Goal cleared.');
+  }
+  // Sends the goal like a typed message, which saves it and starts the work. The user's draft stays.
+  async function startGoal(text){
+    const box=$('composer'), draft=box?.value||'';
+    if(!box)return S.coding?update({goal:text}):setGoal(text);
+    text=text.replace(/\s+/g,' ').trim();
+    fill('/goal '+text);
+    await send();
+    if(draft&&$('composer')&&!$('composer').value)fill(draft);
+  }
+  function chatGoal(){
+    const now=(S.chatId&&S.notes[S.chatId]?.value||'').match(GOAL)?.[1]||'';
+    modalForm('Chat goal',`<label class="field">The model works until this is reached. Say how to tell, such as “five sources agree”. It is kept at the top of this chat’s notepad. Clear it to remove the goal.
+      <textarea class="input" id="task-text" autofocus rows="4" maxlength="2000">${esc(now)}</textarea></label>`,'Save and start',async()=>{
+      const text=$('task-text').value;
+      closeModal();
+      await(text.trim()&&!S.away?startGoal(text):setGoal(text));
     });
   }
   function diffHTML(value){
@@ -375,7 +434,13 @@ const CodeMode=(()=>{
     el.ondblclick=e=>{const node=e.target.closest('[data-node]');if(node&&children.has(+node.dataset.node))go(+node.dataset.node)};
     render();
   }
+  function chatChanges(){
+    const rows=(S.chatId&&S.data?.messages||[]).flatMap(m=>acts(m)).filter(a=>['shell','create','edit'].includes(a.tool)).slice(-30).reverse()
+      .map((a,i)=>`<details ${i?'':'open'}><summary>${esc(a.tool)} · ${esc(a.arg)}${a.ok?'':' · failed'}</summary><pre class="code-diff">${esc(a.output||a.detail||'No output was kept for this one.')}</pre></details>`).join('');
+    showModal('code',modalHead('Commands & files')+`<div class="modal-body code-history">${rows||'<p>No commands run or files made in this chat.</p>'}</div>`,{wide:true});
+  }
   async function changes(){
+    if(!S.coding)return chatChanges();
     const events=S.chatId?(await GET('/api/code/'+S.chatId)).events:[];
     const cid=S.chatId;
     const rows=events.map((e,i)=>{
@@ -402,21 +467,22 @@ const CodeMode=(()=>{
     el.value=value;el.focus();el.dispatchEvent(new Event('input',{bubbles:true}));
   }
   function help(){
-    showModal('code',modalHead('Code commands')+`<div class="modal-body code-help">${commands.map(([name,label])=>button('choose-'+name,'/'+name+'   '+label)).join('')}</div>`);
+    showModal('code',modalHead(S.coding?'Code commands':'Chat commands')+`<div class="modal-body code-help">${listed().map(([name,label])=>button('choose-'+name,'/'+name+'   '+label)).join('')}
+      <p>Put <b>ultrathink</b> anywhere in a message for the most thinking the model can do. It is slower and costs more on paid models.</p></div>`);
   }
   async function action(name){
     if(name==='project')return connect();
     if(name==='access'||name==='permissions')return openSettings('workspace');
     if(name==='model')return openPickRoute();
     if(name==='compact'){
-      if(!S.chatId)return toast('Start a task first.');
-      const stats=await POST('/api/chats/'+S.chatId+'/context',{action:'compact'});
-      return toast(stats.count+' older messages compacted. The transcript is unchanged.');
+      return Stats.open();
     }
+    if(name==='goal'&&!S.coding)return chatGoal();
     if(name==='goal'||name==='steps')return edit(name);
     if(name==='map')return projectMap();
     if(name==='diff')return changes();
-    if(name==='new')return go('#/code');
+    if(name==='new')return S.coding?go('#/code'):$('newchat').click();
+    if(name==='test'&&!S.coding)return testInCode();
     if(name==='stop')return stopReply();
     if(name==='help')return help();
     if(!$('composer'))return connect();
@@ -435,9 +501,66 @@ const CodeMode=(()=>{
     }
     if(name.startsWith('suggest-'))return fill('/'+name.slice(8)+' '+$('composer').value);
     fill('/'+name+' '+$('composer').value);
-    if(name==='build'||task()?.goal)await send();
+    if(S.coding&&(name==='build'||task()?.goal))await send();
+  }
+  function testInCode(){
+    if(!project().folder)return connect();
+    S.drafts['code:'+project().folder]='/test ';saveDrafts();
+    go('#/code');
+  }
+  // Commands in an ordinary chat. Plan, build and review go with the message, and the server reads
+  // them there. Anything else that starts with a slash, such as a file path, is just text.
+  async function prepareChat(raw){
+    if(raw==='/'){help();return null}
+    const match=raw.match(/^\/([a-z]+)(?=\s|$)\s*([\s\S]*)$/i);
+    const name=match?.[1].toLowerCase(), arg=match?.[2]||'';
+    if(!match||!listed().some(c=>c[0]===name))return raw;
+    if(name==='use'){
+      if(arg)return raw;
+      toast('Add a site and what to do there, such as /use https://example.org find the opening hours.');return null;
+    }
+    const fallback={plan:'Make a plan for what we have been discussing.',build:'Carry out the plan above.',review:'Check the answers in this chat for mistakes and gaps.'}[name];
+    if(fallback){
+      if(!arg&&!(S.view==='chat'&&S.data?.messages.length)){toast('Add a request after /'+name+'.');return null}
+      return '/'+name+' '+(arg||fallback);
+    }
+    if(name==='persona'){fill(arg);Personas.open('one');return null}
+    if(name==='council'){
+      fill(arg);
+      if(arg)return Personas.ask()?arg:null;
+      Personas.open('council');
+      return null;
+    }
+    if(name==='goal'&&arg&&!S.away)return '/goal '+arg;  // the server saves it and starts working (core/goals.py)
+    if(name==='goal'&&arg){
+      fill('');
+      try{await setGoal(arg)}catch(e){fill(raw);throw e}
+      return null;
+    }
+    fill(name==='new'?'':arg);  // what follows a command that takes no text stays in the box
+    if(name==='new'&&arg){S.drafts.new=arg;saveDrafts()}
+    await action(name);
+    return null;
+  }
+  // "/compact keep the API design", or the same in plain words: "compact this chat, but keep the API design".
+  function compactRequest(raw){
+    if(S.labPage||raw.length>2000||!listed().some(c=>c[0]==='compact'))return null;
+    const slash=raw.match(/^\/compact(?=\s|$)\s*([\s\S]*)$/i);
+    if(slash)return slash[1];
+    const said=raw.match(/^(?:please\s+|(?:can|could)\s+you\s+)?compact(?:\s+(?:this|the|our|my))?(?:\s+(?:whole|entire))?\s+(?:chat|conversation|context|history|messages)(?:\s+(?:now|please))?\s*(?:$|[.!?]\s*$|(?=[,;:.\u2013\u2014-]|(?:but|and|while|without|except|keep|keeping|preserve|preserving|remember)\b))([\s\S]*)$/i);
+    return said?said[1].replace(/^[\s,;:.\u2013\u2014-]+/,'').replace(/^(?:but|and|while)\s+/i,'').trim():null;
   }
   async function prepare(raw){
+    const keep=compactRequest(raw);
+    if(keep!==null){
+      if(!S.chatId){toast(S.coding?'Start a task first.':'Start the chat first.');return null}
+      if(!keep){fill('');Stats.open();return null}
+      fill('');  // first: what was kept opens only over an empty box
+      try{await Stats.start(keep.replace(/^(?:please\s+)?(?:keep|keeping|preserve|preserving|remember|remembering)\s+/i,''))}
+      catch(e){fill(raw);throw e}
+      return null;
+    }
+    if(!S.coding)return prepareChat(raw);
     const match=raw.match(/^\/(\S*)\s*([\s\S]*)$/);
     if(!match)return raw;
     const [,name,arg]=match;
@@ -450,9 +573,9 @@ const CodeMode=(()=>{
       return (name==='review'?'Review without making changes. ':name==='test'?'Run the approved checks. ':'')+(arg||fallback[name]);
     }
     if(!commands.some(c=>c[0]===name)){help();return null}
+    if(name==='goal'&&arg){mode(false);return '/goal '+arg}
     fill('');
-    if(name==='goal'&&arg){try{await update({goal:arg})}catch(e){fill(raw);throw e}}
-    else await action(name);
+    await action(name);
     return null;
   }
   let selected=0, matches=[];
@@ -460,7 +583,7 @@ const CodeMode=(()=>{
     const list=$('slash-list');
     if(!list)return;
     selected=0;
-    matches=/^\/\w*$/.test(el.value)?commands.filter(([cmd])=>cmd.startsWith(el.value.slice(1))):[];
+    matches=/^\/\w*$/.test(el.value)?listed().filter(([cmd])=>cmd.startsWith(el.value.slice(1))):[];
     list.hidden=!matches.length;
     list.innerHTML=matches.map(([cmd,label],i)=>`<button type="button" data-code="choose-${cmd}" aria-selected="${!i}"><b>/${cmd}</b>${label}</button>`).join('');
   }
@@ -487,5 +610,5 @@ const CodeMode=(()=>{
     if(e.target.id==='code-mode')mode(e.target.value==='plan');
     if(e.target.dataset.step!==undefined)update({steps:task().steps.map((s,i)=>i===+e.target.dataset.step?{...s,done:e.target.checked}:s)}).catch(err=>{e.target.checked=!e.target.checked;fail(err)});
   });
-  return {view,controls,prepare,planning,mode,diffHTML,menu};
+  return {view,controls,commands:()=>action('slash'),prepare,planning,mode,diffHTML,menu};
 })();

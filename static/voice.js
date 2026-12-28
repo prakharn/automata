@@ -1,12 +1,16 @@
 'use strict';
 const Voice=(()=>{
   const get=(key,d)=>localStorage.getItem('voice.'+key)??d;
+  const list=()=>S.settings?.voices||[];
+  // The user's choice, or the best voice installed (the PC picks it when none is named).
+  const chosen=()=>{const v=get('name','');return v||list()[0]?.[0]||'';};
+  const voiceName=()=>chosen()==='system'?'System':list().find(([id])=>id===chosen())?.[1]||'Neural voice';
   let current=null;
   function settings(){
     const select=(key,label,options,d)=>`<label class="field"><span>${label}</span><select class="input" data-speech="${key}">${options.map(([value,name])=>`<option value="${value}" ${value===get(key,d)?'selected':''}>${name}</option>`).join('')}</select></label>`;
     return `<div id="voice-settings"><h3 class="section-title">Voice conversations</h3>
       <p>Use Voice beside the message box to chat hands-free. English speech recognition and playback run on the Automata PC. Transcripts go to your chosen model and are saved like typed messages.</p>
-      ${select('name','Speaking voice',[['lessac','Lessac · neural'],['ryan','Ryan · neural'],['system','System · eSpeak']],'lessac')}
+      ${select('name','Speaking voice',[...list(),['system','System · eSpeak']],chosen())}
       <label class="field"><span>Speed · <output id="voice-rate">${esc(get('rate','1'))}×</output></span><input type="range" min=".7" max="1.5" step=".05" value="${esc(get('rate','1'))}" data-speech="rate"></label>
       ${select('delay','Wait after you stop speaking',[['700','Short · 0.7 seconds'],['1150','Normal · 1.15 seconds'],['1850','Long · 1.85 seconds']],'1150')}
       <label class="switch"><input type="checkbox" data-speech="barge" ${get('barge','0')==='1'?'checked':''}>Interrupt by speaking · headphones recommended</label>
@@ -40,7 +44,7 @@ const Voice=(()=>{
     if(current!==s)return;
     s.phase=label;
     s.strip.querySelector('strong').textContent=label;
-    s.strip.querySelector('small').textContent=s.chat?(s.muted?'Microphone muted':s.transcript||'English · local mic'):get('name','lessac')+' · '+get('rate','1')+'×';
+    s.strip.querySelector('small').textContent=s.chat?(s.muted?'Microphone muted':s.transcript||'English · local mic'):voiceName()+' · '+get('rate','1')+'×';
     s.strip.querySelector('[data-voice=interrupt]').hidden=!s.chat||!s.turn;
     s.strip.querySelector('[data-voice=pause]').hidden=s.chat&&!s.source;
     s.strip.querySelector('[data-voice=finish]').hidden=!s.chat||!s.recording;
@@ -61,7 +65,7 @@ const Voice=(()=>{
     end();fail(e);
   }
   async function audio(s,text){
-    const voice=get('name','lessac'),rate=Number(get('rate','1'));
+    const voice=chosen(),rate=Number(get('rate','1'));
     let bytes;
     if(voice!=='system'&&!s.fallback){
       const res=await fetch('/api/voice/speak',{method:'POST',headers:{'Content-Type':'application/json','X-Automata':'1'},
@@ -96,7 +100,7 @@ const Voice=(()=>{
         pending?.catch(()=>{});
         const src=s.source=s.ctx.createBufferSource();
         src.buffer=buffer;
-        if(get('name','lessac')==='system'||s.fallback)src.playbackRate.value=Number(get('rate','1'));
+        if(chosen()==='system'||s.fallback)src.playbackRate.value=Number(get('rate','1'));
         const meter=s.ctx.createAnalyser();
         meter.fftSize=256;
         src.connect(meter).connect(s.ctx.destination);

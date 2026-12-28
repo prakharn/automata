@@ -47,7 +47,7 @@ class CutoffTests(unittest.TestCase):
 
     def run_model(self, model):
         profile = {"kind": "fake", "base_url": "http://127.0.0.1:1", "model": model}
-        return list(providers._bounded(profile, "Be Clanker.", [], threading.Event(), {"thinking": True, "effort": "high"}))
+        return list(providers._bounded(profile, "Be brief.", [], threading.Event(), {"thinking": True, "effort": "high"}))
 
     def test_a_small_model_that_overthinks_is_asked_for_the_answer(self):
         out = self.run_model("qwen3:1.7b")

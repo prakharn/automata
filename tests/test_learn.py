@@ -57,7 +57,7 @@ class LearnTests(unittest.TestCase):
     def test_tutor_can_fill_in_missing_steps(self, stream):
         lesson = ("The definition gives us the next equality. " * 140).strip()
         stream.return_value = iter([("text", lesson)])
-        result = learn.discuss({}, {"question": "Find the rank.", "solution": "Two pivots."},
+        result = learn.discuss(dict(kind="openai", base_url="http://127.0.0.1:9/v1"), {"question": "Find the rank.", "solution": "Two pivots."},
                                 {"answer": "Why do we count pivots?", "turns": []})
         self.assertEqual(result["reply"], lesson)
         self.assertIn("first principles", stream.call_args.args[1])
@@ -129,12 +129,80 @@ class LearnTests(unittest.TestCase):
         course = self.catalog.change(cid, dict(action="add", revision=0, kind="Textbook", name="b", text=long))
         self.assertEqual(course["materials"][0]["size"], len(long.strip()))
 
-    @patch("core.learn.run")
-    def test_scanned_books_are_refused_before_hours_of_ocr(self, run):
-        run.return_value = ("Text page\n" * 3 + "\f" + "\f".join([" "] * 80)).encode()
-        with self.assertRaisesRegex(ValueError, "looks scanned"):
-            learn.extract("book.pdf", b"%PDF", "Textbook")
-        self.assertEqual(run.call_count, 1)  # no OCR attempted
+    def scan(self, unreadable=(), by_hand=(), **options):
+        """Read a book with one typed page and 150 scanned ones."""
+        def run(command, raw, *rest):
+            if command[0] == "pdftotext":
+                return ("Text page\n" * 3 + "\f" + "\f".join([" "] * 150) + "\f").encode()
+            return command[2].encode()  # pdftoppm: the page number stands in for the picture
+
+        def ocr(picture):
+            if int(picture) in unreadable:
+                raise ValueError("tesseract couldn't read it")
+            return f"Scanned text of page {picture.decode()}", 40 if int(picture) in by_hand else 90
+        with patch.object(learn, "run", side_effect=run), patch.object(learn, "ocr", side_effect=ocr) as seen:
+            try:
+                return learn.extract("book.pdf", b"%PDF", "Textbook", **options)
+            finally:
+                self.reads = seen.call_count
+
+    def test_long_scanned_books_are_read_in_page_order(self):
+        notes = []
+        body, scanned = self.scan(progress=notes.append)
+        self.assertTrue(scanned)
+        self.assertEqual(self.reads, 150)
+        self.assertEqual([int(n) for n in learn.re.findall(r"Scanned text of page (\d+)", body)], list(range(2, 152)))
+        self.assertIn("[p. 151]\nScanned text of page 151", body)
+        self.assertEqual(notes[-1], "Reading scanned pages: 150 of 150")
+
+    def test_one_unreadable_scan_does_not_lose_the_book(self):
+        body, _ = self.scan(unreadable={40})
+        self.assertIn("[p. 40]\n" + learn.UNREAD_PAGE, body)
+        self.assertIn("Scanned text of page 41", body)
+        with self.assertRaisesRegex(ValueError, "couldn't read"):
+            self.scan(unreadable=set(range(200)))
+
+    def test_handwritten_pages_go_to_the_model_and_printed_ones_do_not(self):
+        asked = []
+
+        def reader(picture, stop):
+            asked.append(int(picture))
+            return "$K_s = 1/R$"
+        body, _ = self.scan(by_hand={5, 9}, reader=reader)
+        self.assertEqual(asked, [5, 9])
+        self.assertIn("[p. 5]\n$K_s = 1/R$", body)
+        self.assertIn("Scanned text of page 6", body)
+
+    def test_handwriting_the_model_cannot_read_is_marked(self):
+        asked = []
+
+        def reader(picture, stop):
+            asked.append(picture)
+            raise learn.providers.ProviderError("no pictures here")
+        body, _ = self.scan(by_hand={5, 9, 12, 14}, reader=reader)
+        self.assertEqual(len(asked), 2)  # it gives up instead of failing on every page
+        self.assertEqual(body.count(learn.HANDWRITTEN), 4)
+        self.assertEqual(self.scan(by_hand={5})[0].count(learn.HANDWRITTEN), 1)  # no model at all
+
+    def test_handwriting_only_goes_to_a_model_on_this_pc(self):
+        local = dict(kind="openai", model="m", base_url="http://127.0.0.1:9/v1")
+        cloud = dict(local, base_url="https://api.example.com/v1")
+
+        class Store:
+            def __init__(self, default): self.default = default
+            def settings(self): return dict(default_profile="x")
+            def profile(self, pid): return self.default
+        self.assertIsNone(learn.handwriting(Store(cloud), cloud))
+        self.assertIsNone(learn.handwriting(Store(None)))
+        with patch.object(learn.providers, "stream_chat", return_value=iter([("thinking", "hm"), ("text", "[blank]")])) as chat:
+            self.assertEqual(learn.handwriting(Store(local), cloud)(b"jpg"), "")
+        self.assertEqual(chat.call_args.args[0], local)
+
+    def test_reading_scans_can_be_stopped(self):
+        stop = learn.threading.Event()
+        with self.assertRaisesRegex(ValueError, "Stopped"):
+            self.scan(stop=stop, progress=lambda note: stop.set())
+        self.assertLess(self.reads, 150)
 
     def test_outline_uses_real_headings_not_contents_or_running_headers(self):
         outline = learn.outline(BOOK)
@@ -427,7 +495,7 @@ class ArchiveTests(unittest.TestCase):
         answers = dict(pdftotext=text, pdfinfo="".join(f"Page    {n} size: 595 x 842 pts (A4)\n" for n in (1, 2, 3)),
                        pdfimages=listing, pdftoppm="picture")
         with patch.object(learn, "run", side_effect=lambda command, *a: answers[command[0]].encode()), \
-                patch.object(learn, "ocr", return_value="Define the product topology. [1 M]") as ocr:
+                patch.object(learn, "ocr", return_value=("Define the product topology. [1 M]", 90)) as ocr:
             body, scanned = learn.extract("quiz.pdf", b"x", auto=True)
         ocr.assert_called_once()
         self.assertTrue(scanned)

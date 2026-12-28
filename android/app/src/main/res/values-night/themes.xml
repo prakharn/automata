@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.Automata" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#161714</item>
+        <item name="android:statusBarColor">#161714</item>
+        <item name="android:navigationBarColor">#161714</item>
+    </style>
+</resources>
